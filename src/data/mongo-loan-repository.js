@@ -12,7 +12,7 @@ import {
   mapNotification,
   mapUnit,
 } from './mongo-mappers.js';
-import { seedMongoDemo } from './mongo-seed.js';
+import { DEMO_EQUIPMENT, seedMongoDemo } from './mongo-seed.js';
 
 const COUNTER_NAMES = [
   'equipment_units',
@@ -97,7 +97,12 @@ export class MongoLoanRepository {
     try {
       await collection.createIndex(spec, options);
     } catch (error) {
-      if ((error?.code === 85 || error?.codeName === 'IndexOptionsConflict') && typeof collection.dropIndex === 'function') {
+      const isConflict =
+        error?.code === 85 ||
+        error?.code === 86 ||
+        error?.codeName === 'IndexOptionsConflict' ||
+        error?.codeName === 'IndexKeySpecsConflict';
+      if (isConflict && typeof collection.dropIndex === 'function') {
         const defaultName = Object.entries(spec).map(([k, v]) => `${k}_${v}`).join('_');
         await collection.dropIndex(options.name ?? defaultName);
         await collection.createIndex(spec, options);
@@ -155,6 +160,27 @@ export class MongoLoanRepository {
     );
     await this.#cols.notifications.createIndex({ loanId: 1, eventKey: 1 }, { unique: true });
     await this.#cols.notifications.createIndex({ userId: 1, createdAt: -1 });
+
+    await this.#backfillLegacyCatalogFields();
+  }
+
+  async #backfillLegacyCatalogFields() {
+    const defaultLocations = new Map(DEMO_EQUIPMENT.map((item) => [item._id, item.storageLocation]));
+    const docs = await this.#cols.equipment.find({}).toArray();
+    for (const doc of docs) {
+      const patch = {};
+      if (!doc.storageLocation && defaultLocations.has(doc._id)) {
+        patch.storageLocation = defaultLocations.get(doc._id);
+      } else if (doc.storageLocation === undefined) {
+        patch.storageLocation = '';
+      }
+      if (doc.isBorrowingPaused === undefined) {
+        patch.isBorrowingPaused = false;
+      }
+      if (Object.keys(patch).length) {
+        await this.#cols.equipment.updateOne({ _id: doc._id }, { $set: patch });
+      }
+    }
   }
 
   async transaction(work) {
