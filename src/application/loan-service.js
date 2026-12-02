@@ -1,3 +1,4 @@
+import { resolveDashboardStrategy } from '../domain/dashboard-strategies.js';
 import {
   AppError,
   calculateDueDate,
@@ -10,6 +11,8 @@ import {
   validateHandoverInput,
   validateReturnInput,
 } from '../domain/loans.js';
+import { ReminderService } from './reminder-service.js';
+import { ReportService } from './report-service.js';
 
 function assertPositiveId(id, notFoundMessage) {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
@@ -21,11 +24,23 @@ export class LoanService {
   #repository;
   #events;
   #clock;
+  #reminders;
+  #reports;
 
   constructor(repository, events, clock = () => new Date()) {
     this.#repository = repository;
     this.#events = events;
     this.#clock = clock;
+    this.#reminders = new ReminderService(repository, events, clock);
+    this.#reports = new ReportService(repository, clock);
+  }
+
+  get reminders() {
+    return this.#reminders;
+  }
+
+  get reports() {
+    return this.#reports;
   }
 
   #enrichLoan(loan) {
@@ -40,12 +55,30 @@ export class LoanService {
   }
 
   dashboard(user) {
+    const equipment = this.#repository.listEquipment();
+    const loans = this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan));
+    const notifications = this.#repository.listNotifications(user.id);
+    const unreadNotifications = this.#repository.countUnreadNotifications(user.id);
+    const maintenance = ['staff', 'admin'].includes(user.role)
+      ? this.#repository.listMaintenanceRecords()
+      : [];
+    const roleDashboard = resolveDashboardStrategy(user.role).build({
+      user,
+      equipment,
+      loans,
+      notifications,
+      maintenance,
+      now: this.#clock(),
+    });
+
     return {
       user,
-      equipment: this.#repository.listEquipment(),
-      loans: this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan)),
-      notifications: this.#repository.listNotifications(user.id),
-      maintenance: user.role === 'staff' ? this.#repository.listMaintenanceRecords() : [],
+      equipment,
+      loans,
+      notifications,
+      unreadNotifications,
+      maintenance,
+      roleDashboard,
     };
   }
 
@@ -127,7 +160,12 @@ export class LoanService {
 
       this.#repository.updateLoan(id, status, occurredAt, loan.dueAt);
       const changedLoan = this.#repository.findLoan(id);
-      this.#events.publish({ type: status, loan: changedLoan, occurredAt });
+      this.#events.publish({
+        type: status,
+        loan: changedLoan,
+        reason: typeof payload?.reason === 'string' ? payload.reason.trim() : '',
+        occurredAt,
+      });
       return this.#enrichLoan(changedLoan);
     });
   }
@@ -259,17 +297,48 @@ export class LoanService {
   }
 
   checkOverdue(user) {
-    if (user.role !== 'staff') throw new AppError(403, 'Chỉ nhân viên có thể kiểm tra quá hạn.');
+    if (!['staff', 'admin'].includes(user.role)) {
+      throw new AppError(403, 'Chỉ nhân viên có thể kiểm tra quá hạn.');
+    }
+    const { count } = this.#reminders.checkOverdue();
+    return { count };
+  }
 
-    const occurredAt = this.#clock().toISOString();
-    return this.#repository.transaction(() => {
-      const loans = this.#repository.findOverdueWithoutNotice(occurredAt);
-      for (const loan of loans) this.#events.publish({ type: 'overdue', loan, occurredAt });
-      return { count: loans.length };
-    });
+  checkReminders(user) {
+    if (!['staff', 'admin'].includes(user.role)) {
+      throw new AppError(403, 'Chỉ thủ kho hoặc quản trị viên có thể kiểm tra nhắc hạn.');
+    }
+    return this.#reminders.runAllChecks();
+  }
+
+  listNotifications(user, { unreadOnly = false } = {}) {
+    return {
+      items: this.#repository.listNotifications(user.id, { unreadOnly }),
+      unreadCount: this.#repository.countUnreadNotifications(user.id),
+    };
+  }
+
+  markNotificationRead(user, notificationId) {
+    assertPositiveId(notificationId, 'Không tìm thấy thông báo.');
+    const notification = this.#repository.markNotificationRead(
+      user.id,
+      notificationId,
+      this.#clock().toISOString()
+    );
+    if (!notification) {
+      throw new AppError(404, 'Không tìm thấy thông báo.');
+    }
+    return {
+      notification,
+      unreadCount: this.#repository.countUnreadNotifications(user.id),
+    };
   }
 
   markAllRead(user) {
     return { count: this.#repository.markAllRead(user.id, this.#clock().toISOString()) };
+  }
+
+  generateReport(user, filter = {}, format = 'json') {
+    return this.#reports.generateReport(user, filter, format);
   }
 }

@@ -161,6 +161,17 @@ function backfillLoanLinesAndItems(database) {
   `);
 }
 
+function backfillLoanReminders(database) {
+  database.exec(`
+    INSERT OR IGNORE INTO loan_reminders (loan_id, reminder_type, due_at, sent_at)
+    SELECT n.loan_id, n.type, l.due_at, n.created_at
+    FROM notifications n
+    JOIN loans l ON l.id = n.loan_id
+    WHERE n.type IN ('due_soon', 'overdue')
+      AND l.due_at IS NOT NULL
+  `);
+}
+
 export function migrateDatabase(database, repository) {
   const now = new Date().toISOString();
   repository.transaction(() => {
@@ -168,5 +179,6 @@ export function migrateDatabase(database, repository) {
     migrateNotificationsEventKey(database);
     backfillEquipmentUnits(database, now);
     backfillLoanLinesAndItems(database);
+    backfillLoanReminders(database);
   });
 }

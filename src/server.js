@@ -16,12 +16,17 @@ const repository = new SqliteRepository(filename);
 const events = new LoanEvents();
 events.subscribe(notificationObserver(repository));
 
-const server = createServer(createHttpHandler(new LoanService(repository, events)));
+const service = new LoanService(repository, events);
+const reminderIntervalMs = Number(process.env.REMINDER_INTERVAL_MS ?? 60_000);
+const stopReminders = service.reminders.startScheduler(reminderIntervalMs);
+
+const server = createServer(createHttpHandler(service));
 server.listen(Number(process.env.PORT ?? 4173), '127.0.0.1', () => {
   console.log(`Kho Thiết Bị · http://127.0.0.1:${server.address().port}`);
 });
 
 function stop() {
+  stopReminders();
   server.close(() => repository.close());
 }
 

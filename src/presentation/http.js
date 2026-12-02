@@ -38,10 +38,29 @@ async function readObject(request) {
   }
 }
 
+function rawResponse(response, status, contentType, body, extraHeaders = {}) {
+  response.writeHead(status, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  response.end(body);
+}
+
+function reportFilterFromSearchParams(searchParams) {
+  return {
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
+    category: searchParams.get('category') ?? 'all',
+  };
+}
+
 export function createHttpHandler(service) {
   return async (request, response) => {
     try {
-      const pathname = new URL(request.url, 'http://localhost').pathname;
+      const parsedUrl = new URL(request.url, 'http://localhost');
+      const pathname = parsedUrl.pathname;
+      const searchParams = parsedUrl.searchParams;
       const method = request.method;
 
       if (pathname.startsWith('/api/')) {
@@ -55,14 +74,40 @@ export function createHttpHandler(service) {
         if (method === 'GET' && pathname === '/api/maintenance') {
           return json(response, 200, service.listMaintenance(user));
         }
+        if (method === 'GET' && pathname === '/api/notifications') {
+          const unreadOnly = ['1', 'true'].includes((searchParams.get('unreadOnly') ?? '').toLowerCase());
+          return json(response, 200, service.listNotifications(user, { unreadOnly }));
+        }
+        if (method === 'GET' && pathname === '/api/reports') {
+          const format = searchParams.get('format') ?? 'json';
+          const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), format);
+          const headers = result.filename
+            ? { 'Content-Disposition': `attachment; filename="${result.filename}"` }
+            : {};
+          return rawResponse(response, 200, result.contentType, result.body, headers);
+        }
+        if (method === 'GET' && pathname === '/api/reports/export.csv') {
+          const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), 'csv');
+          return rawResponse(response, 200, result.contentType, result.body, {
+            'Content-Disposition': `attachment; filename="${result.filename}"`,
+          });
+        }
         if (method === 'POST' && pathname === '/api/loans') {
           return json(response, 201, service.requestLoan(user, await readObject(request)));
         }
         if (method === 'POST' && pathname === '/api/loans/overdue-check') {
           return json(response, 200, service.checkOverdue(user));
         }
+        if (method === 'POST' && pathname === '/api/loans/reminders/check') {
+          return json(response, 200, service.checkReminders(user));
+        }
         if (method === 'POST' && pathname === '/api/notifications/read') {
           return json(response, 200, service.markAllRead(user));
+        }
+
+        const singleReadPath = /^\/api\/notifications\/(\d+)\/read$/.exec(pathname);
+        if (method === 'POST' && singleReadPath) {
+          return json(response, 200, service.markNotificationRead(user, Number(singleReadPath[1])));
         }
 
         const actionPath = /^\/api\/loans\/(\d+)\/actions$/.exec(pathname);
@@ -104,7 +149,7 @@ export function createHttpHandler(service) {
       }
 
       const path = pathname === '/' ? '/index.html' : pathname;
-      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|assets\/[a-z0-9.-]+)$/i.test(path);
+      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|ui-kit\.js|assets\/[a-z0-9.-]+)$/i.test(path);
       if (!['GET', 'HEAD'].includes(method) || !staticPath || !Object.hasOwn(types, extname(path))) {
         throw new AppError(404, 'Không tìm thấy trang.');
       }
