@@ -2,10 +2,46 @@ import { NotificationObserver } from '../domain/loan-events.js';
 import { unitCodePrefix } from './migrations.js';
 
 export const DEMO_EQUIPMENT = [
-  { _id: 'TB-001', name: 'Máy ảnh Sony A6400', category: 'imaging', description: 'Máy ảnh không gương lật với ống kính 16–50 mm.', photo: 'camera', quantity: 5 },
-  { _id: 'TB-002', name: 'Gimbal DJI Ronin-SC', category: 'accessories', description: 'Gimbal 3 trục cho máy ảnh nhỏ gọn.', photo: 'gimbal', quantity: 3 },
-  { _id: 'TB-003', name: 'Máy ghi âm Zoom H5', category: 'audio', description: 'Máy ghi âm cầm tay kèm micro stereo.', photo: 'recorder', quantity: 1 },
-  { _id: 'TB-004', name: 'Ổ cứng SanDisk Extreme', category: 'storage', description: 'Ổ SSD di động 1 TB, kết nối USB-C.', photo: 'ssd', quantity: 4 },
+  {
+    _id: 'TB-001',
+    name: 'Máy ảnh Sony A6400',
+    category: 'imaging',
+    description: 'Máy ảnh không gương lật với ống kính 16–50 mm.',
+    photo: 'camera',
+    quantity: 5,
+    storageLocation: 'Tủ chống ẩm A1',
+    isBorrowingPaused: false,
+  },
+  {
+    _id: 'TB-002',
+    name: 'Gimbal DJI Ronin-SC',
+    category: 'accessories',
+    description: 'Gimbal 3 trục cho máy ảnh nhỏ gọn.',
+    photo: 'gimbal',
+    quantity: 3,
+    storageLocation: 'Kệ phụ kiện B2',
+    isBorrowingPaused: false,
+  },
+  {
+    _id: 'TB-003',
+    name: 'Máy ghi âm Zoom H5',
+    category: 'audio',
+    description: 'Máy ghi âm cầm tay kèm micro stereo.',
+    photo: 'recorder',
+    quantity: 1,
+    storageLocation: 'Tủ âm thanh A2',
+    isBorrowingPaused: false,
+  },
+  {
+    _id: 'TB-004',
+    name: 'Ổ cứng SanDisk Extreme',
+    category: 'storage',
+    description: 'Ổ SSD di động 1 TB, kết nối USB-C.',
+    photo: 'ssd',
+    quantity: 4,
+    storageLocation: 'Ngăn lưu trữ C1',
+    isBorrowingPaused: false,
+  },
 ];
 
 const DEMO_USERS = [

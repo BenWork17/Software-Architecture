@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
-import { AppError } from '../domain/loans.js';
 import { SESSION_COOKIE } from '../application/auth-facade.js';
+import { AppError } from '../domain/loans.js';
+import { COMMANDS, createInventoryModule, QUERIES } from '../inventory/cqrs/index.js';
 import { readCookie } from './auth-middleware.js';
 
 const types = {
@@ -81,6 +82,10 @@ function parseObject(raw) {
   }
 }
 
+function safeParse(raw) {
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
 function sessionCookie(token, maxAge) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
@@ -106,16 +111,191 @@ function statusOfResult(result) {
 
 /**
  * Controller HTTP thống nhất:
- * @param service LoanService (Facade)
- * @param auth    { facade: AuthFacade, chain: AuthHandler, accounts: AccountService } — nếu bỏ trống,
- *                server chạy chế độ demo (header X-Demo-Role) để tương thích bộ kiểm thử cũ.
+ * @param service         LoanService (Facade)
+ * @param auth            { facade: AuthFacade, chain: AuthHandler, accounts: AccountService } — nếu bỏ trống,
+ *                        server chạy chế độ demo (header X-Demo-Role) để tương thích bộ kiểm thử cũ.
+ * @param inventoryModule Phân hệ CQRS quản lý danh mục, tồn kho và bảo trì (Nam).
  */
-export function createHttpHandler(service, auth = null) {
+export function createHttpHandler(service, auth = null, inventoryModule = null) {
+  let resolvedAuth = auth;
+  let resolvedInventory = inventoryModule;
+  if (auth && typeof auth === 'object' && 'commandBus' in auth && 'queryBus' in auth) {
+    resolvedInventory = auth;
+    resolvedAuth = null;
+  }
+  const inventory = resolvedInventory ?? createInventoryModule(service.repository, service.clock);
+
+  async function routeInventory(method, pathname, user, body, optionalBody, url) {
+    const context = { user };
+    const searchParams = url.searchParams;
+
+    // --- CQRS: Query Side ---
+    if (method === 'GET' && pathname === '/api/catalog') {
+      return [
+        200,
+        await inventory.queryBus.execute(
+          QUERIES.SEARCH_CATALOG,
+          {
+            q: searchParams.get('q') ?? '',
+            category: searchParams.get('category') ?? 'all',
+            unitStatus: searchParams.get('unitStatus') ?? 'all',
+            availability: searchParams.get('availability') ?? 'all',
+            page: searchParams.get('page') ?? 1,
+            pageSize: searchParams.get('pageSize') ?? 4,
+          },
+          context
+        ),
+      ];
+    }
+
+    const catalogItemPath = /^\/api\/catalog\/([^/]+)$/.exec(pathname);
+    if (method === 'GET' && catalogItemPath) {
+      return [
+        200,
+        await inventory.queryBus.execute(
+          QUERIES.GET_EQUIPMENT_DETAIL,
+          { id: decodeURIComponent(catalogItemPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    const unitHistoryPath = /^\/api\/units\/([^/]+)\/history$/.exec(pathname);
+    if (method === 'GET' && unitHistoryPath) {
+      return [
+        200,
+        await inventory.queryBus.execute(
+          QUERIES.GET_EQUIPMENT_UNIT_HISTORY,
+          { unitRef: decodeURIComponent(unitHistoryPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    if (method === 'GET' && pathname === '/api/maintenance') {
+      return [
+        200,
+        await inventory.queryBus.execute(
+          QUERIES.LIST_MAINTENANCE_RECORDS,
+          {
+            status: searchParams.get('status') ?? 'all',
+            q: searchParams.get('q') ?? '',
+          },
+          context
+        ),
+      ];
+    }
+
+    const maintenanceDetailPath = /^\/api\/maintenance\/(\d+)$/.exec(pathname);
+    if (method === 'GET' && maintenanceDetailPath) {
+      return [
+        200,
+        await inventory.queryBus.execute(
+          QUERIES.GET_MAINTENANCE_DETAIL,
+          { id: Number(maintenanceDetailPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    // --- CQRS: Command Side ---
+    if (method === 'POST' && pathname === '/api/catalog') {
+      return [201, await inventory.commandBus.dispatch(COMMANDS.CREATE_EQUIPMENT, body(), context)];
+    }
+
+    if ((method === 'PATCH' || method === 'PUT') && catalogItemPath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.UPDATE_EQUIPMENT,
+          { ...body(), id: decodeURIComponent(catalogItemPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    const catalogPausePath = /^\/api\/catalog\/([^/]+)\/borrowing-status$/.exec(pathname);
+    if (method === 'POST' && catalogPausePath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.SET_EQUIPMENT_BORROWING_STATUS,
+          { ...body(), id: decodeURIComponent(catalogPausePath[1]) },
+          context
+        ),
+      ];
+    }
+
+    const catalogUnitsPath = /^\/api\/catalog\/([^/]+)\/units$/.exec(pathname);
+    if (method === 'POST' && catalogUnitsPath) {
+      return [
+        201,
+        await inventory.commandBus.dispatch(
+          COMMANDS.ADD_EQUIPMENT_UNIT,
+          { ...optionalBody(), equipmentId: decodeURIComponent(catalogUnitsPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    const unitUpdatePath = /^\/api\/units\/([^/]+)$/.exec(pathname);
+    if ((method === 'PATCH' || method === 'PUT') && unitUpdatePath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.UPDATE_EQUIPMENT_UNIT,
+          { ...body(), unitRef: decodeURIComponent(unitUpdatePath[1]) },
+          context
+        ),
+      ];
+    }
+
+    if (method === 'POST' && pathname === '/api/maintenance') {
+      return [201, await inventory.commandBus.dispatch(COMMANDS.CREATE_MAINTENANCE_TICKET, body(), context)];
+    }
+
+    const maintenanceStartPath = /^\/api\/maintenance\/(\d+)\/start$/.exec(pathname);
+    if (method === 'POST' && maintenanceStartPath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.START_MAINTENANCE_TICKET,
+          { ...optionalBody(), id: Number(maintenanceStartPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    if ((method === 'PATCH' || method === 'PUT') && maintenanceDetailPath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.UPDATE_MAINTENANCE_PROGRESS,
+          { ...body(), id: Number(maintenanceDetailPath[1]) },
+          context
+        ),
+      ];
+    }
+
+    const maintenanceCompletePath = /^\/api\/maintenance\/(\d+)\/complete$/.exec(pathname);
+    if (method === 'POST' && maintenanceCompletePath) {
+      return [
+        200,
+        await inventory.commandBus.dispatch(
+          COMMANDS.COMPLETE_MAINTENANCE,
+          { ...body(), id: Number(maintenanceCompletePath[1]) },
+          context
+        ),
+      ];
+    }
+
+    return null;
+  }
+
   async function routeLoans(method, pathname, user, body, url) {
     const { searchParams } = url;
 
     if (method === 'GET' && pathname === '/api/dashboard') return [200, await service.dashboard(user)];
-    if (method === 'GET' && pathname === '/api/maintenance') return [200, await service.listMaintenance(user)];
     if (method === 'GET' && pathname === '/api/notifications') {
       const unreadOnly = ['1', 'true'].includes((searchParams.get('unreadOnly') ?? '').toLowerCase());
       return [200, await service.listNotifications(user, { unreadOnly })];
@@ -177,15 +357,15 @@ export function createHttpHandler(service, auth = null) {
   async function routeAccounts(method, pathname, context, body, url) {
     const actor = context.account;
     if (method === 'GET' && pathname === '/api/auth/me') return [200, { user: actor.toPublic() }];
-    if (method === 'GET' && pathname === '/api/accounts') return [200, await auth.accounts.search(url.searchParams.get('q') ?? '')];
-    if (method === 'POST' && pathname === '/api/accounts') return [201, await auth.accounts.create(actor, body())];
+    if (method === 'GET' && pathname === '/api/accounts') return [200, await resolvedAuth.accounts.search(url.searchParams.get('q') ?? '')];
+    if (method === 'POST' && pathname === '/api/accounts') return [201, await resolvedAuth.accounts.create(actor, body())];
 
     const match = /^\/api\/accounts\/([^/]+)\/(role|lock|unlock)$/.exec(pathname);
     if (method === 'POST' && match) {
       const id = decodeURIComponent(match[1]);
-      if (match[2] === 'role') return [200, await auth.accounts.changeRole(actor, id, body().role)];
-      if (match[2] === 'lock') return [200, await auth.accounts.lock(actor, id)];
-      return [200, await auth.accounts.unlock(actor, id)];
+      if (match[2] === 'role') return [200, await resolvedAuth.accounts.changeRole(actor, id, body().role)];
+      if (match[2] === 'lock') return [200, await resolvedAuth.accounts.lock(actor, id)];
+      return [200, await resolvedAuth.accounts.unlock(actor, id)];
     }
     return null;
   }
@@ -199,16 +379,19 @@ export function createHttpHandler(service, auth = null) {
 
     try {
       if (pathname.startsWith('/api/')) {
-        const raw = method === 'POST' ? await readRaw(request) : '';
+        const hasBody = method === 'POST' || method === 'PATCH' || method === 'PUT';
+        const raw = hasBody ? await readRaw(request) : '';
         let parsed;
         const body = () => (parsed ??= parseObject(raw));
+        const optionalBody = () => (raw === '' ? {} : body());
 
-        if (!auth) {
+        if (!resolvedAuth) {
           const role = request.headers['x-demo-role'] ?? 'student';
           if (!['student', 'staff'].includes(role)) throw new AppError(400, 'Vai trò demo không hợp lệ.');
           const demoUser = await service.getDemoUser(role);
           currentUserId = demoUser?.id ?? role;
-          const result = await routeLoans(method, pathname, demoUser, body, url);
+          const result = (await routeInventory(method, pathname, demoUser, body, optionalBody, url))
+            ?? (await routeLoans(method, pathname, demoUser, body, url));
           if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
           logDebugHttp(method, pathname, statusOfResult(result), startedAt, currentUserId);
           return sendRouteResult(response, result);
@@ -217,24 +400,26 @@ export function createHttpHandler(service, auth = null) {
         // --- Các API công khai: đăng nhập / đăng xuất (qua AuthFacade) ---
         if (method === 'POST' && pathname === '/api/auth/login') {
           const { username, password } = body();
-          const { token, account } = await auth.facade.login(username, password);
+          const { token, account } = await resolvedAuth.facade.login(username, password);
           currentUserId = account.id;
           logDebugHttp(method, pathname, 200, startedAt, currentUserId);
-          return json(response, 200, { user: account }, { 'Set-Cookie': sessionCookie(token, auth.facade.ttlSeconds) });
+          return json(response, 200, { user: account }, { 'Set-Cookie': sessionCookie(token, resolvedAuth.facade.ttlSeconds) });
         }
         if (method === 'POST' && pathname === '/api/auth/logout') {
-          await auth.facade.logout(readCookie(request, SESSION_COOKIE));
+          await resolvedAuth.facade.logout(readCookie(request, SESSION_COOKIE));
           logDebugHttp(method, pathname, 200, startedAt, currentUserId);
           return json(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
         }
 
         // --- Mọi API khác đi qua chuỗi Chain of Responsibility ---
-        const context = { request, method, pathname, body: method === 'POST' && raw ? safeParse(raw) : null };
-        await auth.chain.handle(context);
+        const context = { request, method, pathname, body: hasBody && raw ? safeParse(raw) : null };
+        await resolvedAuth.chain.handle(context);
         currentUserId = context.account.id;
 
+        const actorUser = context.account.toPublic();
         const result = (await routeAccounts(method, pathname, context, body, url))
-          ?? (await routeLoans(method, pathname, context.account.toPublic(), body, url));
+          ?? (await routeInventory(method, pathname, actorUser, body, optionalBody, url))
+          ?? (await routeLoans(method, pathname, actorUser, body, url));
         if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
         logDebugHttp(method, pathname, statusOfResult(result), startedAt, currentUserId);
         return sendRouteResult(response, result);
@@ -267,8 +452,4 @@ export function createHttpHandler(service, auth = null) {
       return fail(response, 500, 'Có lỗi khi xử lý yêu cầu.');
     }
   };
-}
-
-function safeParse(raw) {
-  try { return JSON.parse(raw); } catch { return null; }
 }

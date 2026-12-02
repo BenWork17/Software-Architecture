@@ -1,6 +1,6 @@
 # Kho Thiết Bị
 
-Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md), [tài liệu design patterns và model architecture](docs/DESIGN_PATTERNS_AND_ARCHITECTURE.md), [tài liệu tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md) và [tài liệu thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md).
+Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md), [tài liệu design patterns và model architecture](docs/DESIGN_PATTERNS_AND_ARCHITECTURE.md), [tài liệu danh mục, tồn kho và bảo trì (CQRS)](docs/NAM_DANH_MUC_TON_KHO_BAO_TRI.md), [tài liệu tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md) và [tài liệu thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md).
 
 ## Chạy trên máy
 
@@ -41,6 +41,7 @@ Chạy `npm.cmd test` để kiểm tra phân quyền, duyệt đồng thời, ho
 | `src/presentation/` | Định tuyến HTTP, chuỗi xác thực, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
 | `src/application/` | Điều phối nghiệp vụ mượn trả và tài khoản |
 | `src/domain/` | State, Strategy, Factory Method, Adapter và Observer |
+| `src/inventory/` | Phân hệ Danh mục, tồn kho và bảo trì theo kiến trúc CQRS (Nam) |
 | `src/data/` | Kho dữ liệu MongoDB (`mongo-loan-repository.js`, `mongo-account-repository.js`) và kho SQLite tương thích cho kiểm thử |
 | `docs/` | Tài liệu kỹ thuật từng phân hệ |
 | `test/` | Kiểm thử đơn vị và tích hợp HTTP bằng `node:test` |

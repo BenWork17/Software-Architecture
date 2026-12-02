@@ -64,13 +64,52 @@
             <h2 id="catalog-heading" tabindex="-1">Danh mục thiết bị</h2>
             <p id="catalog-count" aria-live="polite"></p>
           </div>
-          <label class="search">
-            <span data-icon="search"></span>
-            <input type="search" id="search" placeholder="Tìm tên hoặc mã thiết bị" aria-label="Tìm tên hoặc mã thiết bị">
-          </label>
+          <div class="catalog-heading-actions">
+            <button type="button" class="button primary small" id="add-equipment-btn" hidden><span data-icon="plus"></span> Thêm loại thiết bị</button>
+          </div>
         </div>
-        <div id="categories" class="filters" aria-label="Lọc thiết bị theo nhóm"></div>
+        <search class="catalog-search-panel" aria-label="Tra cứu và lọc danh mục thiết bị">
+          <div class="catalog-toolbar">
+            <label class="search" for="search">
+              <span data-icon="search"></span>
+              <input type="search" id="search" name="q" placeholder="Tìm tên, mã loại (TB-001) hoặc mã chiếc (CAM-001)" aria-label="Tìm theo tên, mã loại hoặc mã từng chiếc" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </label>
+            <div class="catalog-selects">
+              <div class="select-field">
+                <label for="filter-unit-status">Tình trạng chiếc</label>
+                <select id="filter-unit-status" name="unitStatus">
+                  <option value="all">Tất cả tình trạng</option>
+                  <option value="available">Có sẵn</option>
+                  <option value="reserved">Đang giữ chỗ</option>
+                  <option value="borrowed">Đang cho mượn</option>
+                  <option value="maintenance">Đang bảo trì</option>
+                  <option value="retired">Ngừng sử dụng</option>
+                </select>
+              </div>
+              <div class="select-field">
+                <label for="filter-availability">Khả dụng</label>
+                <select id="filter-availability" name="availability">
+                  <option value="all">Tất cả khả dụng</option>
+                  <option value="available">Còn sẵn cho mượn</option>
+                  <option value="unavailable">Đang hết</option>
+                  <option value="paused">Tạm ngừng cho mượn</option>
+                </select>
+              </div>
+              <div class="select-field">
+                <label for="filter-page-size">Hiển thị</label>
+                <select id="filter-page-size" name="pageSize">
+                  <option value="4" selected>4 / trang</option>
+                  <option value="8">8 / trang</option>
+                  <option value="12">12 / trang</option>
+                </select>
+              </div>
+              <button type="button" class="button secondary small" id="reset-catalog-filters" hidden>Xóa lọc</button>
+            </div>
+          </div>
+          <div id="categories" class="filters" aria-label="Lọc thiết bị theo nhóm"></div>
+        </search>
         <div id="equipment-list" class="equipment-grid"></div>
+        <nav id="catalog-pagination" class="pagination" aria-label="Phân trang danh mục" hidden></nav>
       </section>
     </div>
 
@@ -91,12 +130,33 @@
         <div class="section-heading">
           <div>
             <h2 id="maintenance-heading">Thiết bị chờ bảo trì</h2>
-            <p id="maintenance-description">Các thiết bị hỏng hoặc thiếu phụ kiện ghi nhận khi nhận trả, chuyển sang hàng đợi bảo trì cho Nam xử lý.</p>
+            <p id="maintenance-description">Các thiết bị hỏng hoặc thiếu phụ kiện ghi nhận khi nhận trả. Thủ kho có thể lập phiếu, ghi xử lý và đưa về kho ngay tại đây hoặc mở mục Bảo trì.</p>
           </div>
-          <span class="badge attention" id="maintenance-count-badge" hidden>0 thiết bị</span>
+          <div class="section-actions">
+            <span class="badge attention" id="maintenance-count-badge" hidden>0 thiết bị</span>
+            <a class="button secondary small" href="#bao-tri"><span data-icon="wrench"></span> Quản lý bảo trì</a>
+          </div>
         </div>
         <div id="maintenance-list" class="item-list"></div>
       </section>
+    </section>
+
+    <section id="bao-tri" class="page-view secondary-view" aria-labelledby="bao-tri-heading" hidden>
+      <div class="section-heading">
+        <div>
+          <h1 id="bao-tri-heading" tabindex="-1">Quản lý bảo trì thiết bị</h1>
+          <p id="bao-tri-description">Theo dõi thiết bị hỏng do nhận trả ghi nhận, lập phiếu bảo trì, ghi nội dung xử lý và xác nhận đưa thiết bị về kho.</p>
+        </div>
+        <button type="button" class="button primary small" id="new-maintenance-btn" hidden><span data-icon="plus"></span> Lập phiếu bảo trì</button>
+      </div>
+      <div class="maintenance-toolbar">
+        <div id="maintenance-filters" class="filters" aria-label="Lọc phiếu bảo trì theo trạng thái"></div>
+        <label class="search" for="maintenance-search">
+          <span data-icon="search"></span>
+          <input type="search" id="maintenance-search" placeholder="Tìm mã phiếu, mã chiếc, tên thiết bị" aria-label="Tìm phiếu bảo trì" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </label>
+      </div>
+      <div id="bao-tri-list" class="item-list"></div>
     </section>
 
     <section id="bao-cao" class="page-view secondary-view" aria-labelledby="reports-heading" hidden>
@@ -219,6 +279,7 @@
     <div id="nav-links" class="nav-links">
       <a href="#tong-quan" aria-current="page"><span data-icon="home"></span> Tổng quan</a>
       <a href="#phieu-muon"><span data-icon="clipboard"></span> Phiếu mượn</a>
+      <a href="#bao-tri" id="nav-maintenance" hidden><span data-icon="wrench"></span> Bảo trì <span class="unread-indicator" id="maintenance-nav-dot" hidden></span></a>
       <a href="#bao-cao" id="nav-reports" hidden><span data-icon="barChart"></span> Báo cáo</a>
       <a href="#thong-bao"><span data-icon="bell"></span> Thông báo <span class="unread-count" data-unread-badge hidden>0</span></a>
       <a href="#tai-khoan" id="nav-accounts" hidden><span data-icon="shield"></span> Tài khoản</a>
@@ -332,6 +393,163 @@
       <div class="dialog-actions">
         <button type="button" class="button secondary" id="reject-extension-btn">Từ chối gia hạn</button>
         <button type="button" class="button primary" id="approve-extension-btn"><span data-icon="check"></span> Duyệt gia hạn</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="catalog-dialog" class="dialog-medium" aria-labelledby="catalog-dialog-title">
+    <form id="catalog-form">
+      <div class="dialog-heading">
+        <h2 id="catalog-dialog-title">Thêm loại thiết bị</h2>
+        <button class="icon-button" type="button" data-close-dialog="catalog-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label for="cat-id">Mã loại thiết bị</label>
+          <input type="text" id="cat-id" name="id" placeholder="Để trống để tự sinh (VD: TB-007)" maxlength="24" autocorrect="off" autocapitalize="characters" spellcheck="false">
+        </div>
+        <div>
+          <label for="cat-category">Nhóm thiết bị</label>
+          <select id="cat-category" name="category" required>
+            <option value="imaging">Ghi hình (3 ngày)</option>
+            <option value="audio">Âm thanh (3 ngày)</option>
+            <option value="accessories">Phụ kiện (7 ngày)</option>
+            <option value="storage">Lưu trữ (7 ngày)</option>
+          </select>
+        </div>
+      </div>
+      <label for="cat-name">Tên loại thiết bị</label>
+      <input type="text" id="cat-name" name="name" placeholder="Ví dụ: Đèn LED quay phim Aputure" required maxlength="120">
+      <label for="cat-location">Vị trí lưu kho</label>
+      <input type="text" id="cat-location" name="storageLocation" placeholder="Ví dụ: Tủ chống ẩm A1 · Kệ 2" required maxlength="120">
+      <div class="form-grid-2">
+        <div>
+          <label for="cat-photo-preset">Ảnh minh họa</label>
+          <select id="cat-photo-preset" name="photoPreset">
+            <option value="camera">Mẫu: Máy ảnh</option>
+            <option value="gimbal">Mẫu: Gimbal / Phụ kiện</option>
+            <option value="recorder">Mẫu: Ghi âm / Micro</option>
+            <option value="ssd">Mẫu: Ổ cứng / Lưu trữ</option>
+            <option value="custom">Đường dẫn ảnh tùy chỉnh</option>
+          </select>
+        </div>
+        <div id="cat-initial-units-wrap">
+          <label for="cat-initial-units">Số chiếc khởi tạo</label>
+          <input type="number" id="cat-initial-units" name="initialUnits" min="0" max="50" value="1">
+        </div>
+      </div>
+      <div id="cat-custom-photo-wrap" hidden>
+        <label for="cat-photo-url">Đường dẫn ảnh (URL hoặc /assets/...)</label>
+        <input type="text" id="cat-photo-url" name="photoUrl" placeholder="https://... hoặc /assets/..." maxlength="500" autocorrect="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <label for="cat-description">Mô tả thiết bị</label>
+      <textarea id="cat-description" name="description" placeholder="Thông số chính và phụ kiện đi kèm" required maxlength="400" rows="3"></textarea>
+      <p class="form-error" id="catalog-form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="catalog-dialog">Đóng</button>
+        <button type="submit" class="button primary" id="catalog-submit-btn">Lưu danh mục</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="units-dialog" class="dialog-wide" aria-labelledby="units-dialog-title">
+    <div class="dialog-heading">
+      <h2 id="units-dialog-title">Quản lý từng thiết bị vật lý</h2>
+      <button class="icon-button" type="button" data-close-dialog="units-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+    </div>
+    <div id="units-dialog-meta" class="dialog-meta"></div>
+    <div id="units-summary-bar" class="policy-callout"></div>
+
+    <form id="add-unit-form" class="inline-panel-form">
+      <h3>Thêm thiết bị vật lý mới</h3>
+      <div class="form-grid-3">
+        <div>
+          <label for="new-unit-code">Mã thiết bị (tùy chọn)</label>
+          <input type="text" id="new-unit-code" name="code" placeholder="Tự sinh (VD: CAM-006)" maxlength="30" autocorrect="off" autocapitalize="characters" spellcheck="false">
+        </div>
+        <div>
+          <label for="new-unit-status">Trạng thái ban đầu</label>
+          <select id="new-unit-status" name="status">
+            <option value="available">Có sẵn</option>
+            <option value="maintenance">Đang bảo trì</option>
+            <option value="retired">Ngừng sử dụng</option>
+          </select>
+        </div>
+        <div>
+          <label for="new-unit-note">Tình trạng riêng</label>
+          <input type="text" id="new-unit-note" name="conditionNote" placeholder="Ví dụ: Mới nhập, đủ phụ kiện" maxlength="240">
+        </div>
+      </div>
+      <div class="inline-panel-actions">
+        <p class="form-error" id="add-unit-error" role="alert" hidden></p>
+        <button type="submit" class="button primary small"><span data-icon="plus"></span> Thêm chiếc vật lý</button>
+      </div>
+    </form>
+
+    <div id="units-list" class="inspection-list"></div>
+    <p class="form-error" id="units-dialog-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" data-close-dialog="units-dialog">Đóng</button>
+    </div>
+  </dialog>
+
+  <dialog id="unit-history-dialog" class="dialog-wide" aria-labelledby="unit-history-title">
+    <div class="dialog-heading">
+      <h2 id="unit-history-title">Chi tiết &amp; lịch sử thiết bị</h2>
+      <button class="icon-button" type="button" data-close-dialog="unit-history-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+    </div>
+    <div id="unit-history-header" class="dialog-meta"></div>
+    <div id="unit-history-stats" class="history-stats"></div>
+    <div id="unit-history-tabs" class="filters" aria-label="Lọc mục lịch sử thiết bị">
+      <button type="button" class="filter" data-history-tab="all" aria-pressed="true">Tất cả dòng thời gian</button>
+      <button type="button" class="filter" data-history-tab="loans" aria-pressed="false">Lượt mượn</button>
+      <button type="button" class="filter" data-history-tab="maintenance" aria-pressed="false">Ghi nhận hỏng &amp; Bảo trì</button>
+    </div>
+    <div id="unit-history-body" class="history-body"></div>
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" data-close-dialog="unit-history-dialog">Đóng</button>
+    </div>
+  </dialog>
+
+  <dialog id="maintenance-dialog" class="dialog-medium" aria-labelledby="maintenance-dialog-title">
+    <form id="maintenance-form">
+      <div class="dialog-heading">
+        <h2 id="maintenance-dialog-title">Xử lý bảo trì</h2>
+        <button class="icon-button" type="button" data-close-dialog="maintenance-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div id="maintenance-dialog-meta" class="dialog-meta"></div>
+      <div id="maintenance-dialog-callout" class="policy-callout" hidden></div>
+
+      <div id="maint-create-fields" hidden>
+        <label for="maint-unit-select">Chọn mã thiết bị vật lý</label>
+        <select id="maint-unit-select" name="unitCode"></select>
+        <label for="maint-issue-type">Loại sự cố / bảo trì</label>
+        <select id="maint-issue-type" name="issueType">
+          <option value="preventive">Kiểm tra / bảo trì định kỳ</option>
+          <option value="damaged">Hỏng thiết bị</option>
+          <option value="missing_accessories">Thiếu phụ kiện</option>
+          <option value="both">Hỏng &amp; thiếu phụ kiện</option>
+        </select>
+        <label for="maint-description">Mô tả tình trạng cần bảo trì</label>
+        <textarea id="maint-description" name="description" placeholder="Ví dụ: Vệ sinh cảm biến và kiểm tra pin dự phòng" maxlength="400" rows="2"></textarea>
+      </div>
+
+      <div id="maint-outcome-wrap" hidden>
+        <label for="maint-outcome">Kết quả xác nhận sau bảo trì</label>
+        <select id="maint-outcome" name="outcome">
+          <option value="returned_to_stock">Đưa thiết bị về kho sẵn sàng (+1 tồn khả dụng)</option>
+          <option value="retired">Chuyển ngừng sử dụng (không sửa được)</option>
+        </select>
+        <label for="maint-unit-condition">Ghi chú tình trạng thiết bị sau bảo trì (tùy chọn)</label>
+        <input type="text" id="maint-unit-condition" name="conditionNote" placeholder="Để trống nếu hoạt động hoàn hảo" maxlength="240">
+      </div>
+
+      <label for="maint-resolution" id="maint-resolution-label">Nội dung xử lý bảo trì</label>
+      <textarea id="maint-resolution" name="resolutionNote" placeholder="Ví dụ: Đã thay màn trập, cân chỉnh ngàm ống kính và kiểm tra hoạt động ổn định." maxlength="500" rows="3"></textarea>
+      <p class="form-error" id="maintenance-form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="maintenance-dialog">Hủy</button>
+        <button type="submit" class="button primary" id="maintenance-submit-btn">Xác nhận</button>
       </div>
     </form>
   </dialog>

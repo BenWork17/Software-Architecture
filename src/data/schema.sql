@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS equipment (
   category TEXT NOT NULL CHECK (category IN ('imaging', 'audio', 'accessories', 'storage')),
   description TEXT NOT NULL,
   photo TEXT NOT NULL,
-  quantity INTEGER NOT NULL CHECK (quantity > 0)
+  quantity INTEGER NOT NULL CHECK (quantity >= 0),
+  storage_location TEXT NOT NULL DEFAULT '',
+  is_borrowing_paused INTEGER NOT NULL DEFAULT 0 CHECK (is_borrowing_paused IN (0, 1))
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS equipment_units (
@@ -25,6 +27,20 @@ CREATE TABLE IF NOT EXISTS equipment_units (
 
 CREATE INDEX IF NOT EXISTS equipment_units_equipment_status
   ON equipment_units (equipment_id, status);
+
+CREATE TABLE IF NOT EXISTS unit_status_logs (
+  id INTEGER PRIMARY KEY,
+  unit_id INTEGER NOT NULL REFERENCES equipment_units(id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL
+    CHECK (to_status IN ('available', 'reserved', 'borrowed', 'maintenance', 'retired')),
+  note TEXT NOT NULL DEFAULT '',
+  actor_id TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS unit_status_logs_unit
+  ON unit_status_logs (unit_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS loans (
   id INTEGER PRIMARY KEY,
@@ -112,20 +128,28 @@ CREATE INDEX IF NOT EXISTS loan_extensions_loan ON loan_extensions (loan_id, sta
 
 CREATE TABLE IF NOT EXISTS maintenance_records (
   id INTEGER PRIMARY KEY,
+  ticket_code TEXT UNIQUE,
   unit_id INTEGER NOT NULL REFERENCES equipment_units(id),
-  loan_id INTEGER NOT NULL REFERENCES loans(id),
-  loan_item_id INTEGER NOT NULL UNIQUE REFERENCES loan_items(id),
-  issue_type TEXT NOT NULL CHECK (issue_type IN ('damaged', 'missing_accessories', 'both')),
+  loan_id INTEGER REFERENCES loans(id),
+  loan_item_id INTEGER UNIQUE REFERENCES loan_items(id),
+  issue_type TEXT NOT NULL CHECK (issue_type IN ('damaged', 'missing_accessories', 'both', 'preventive')),
   description TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'in_progress', 'resolved')),
   reported_by TEXT NOT NULL REFERENCES users(id),
   reported_at TEXT NOT NULL,
+  started_at TEXT,
+  handled_by TEXT REFERENCES users(id),
+  resolution_note TEXT NOT NULL DEFAULT '',
+  outcome TEXT CHECK (outcome IN ('returned_to_stock', 'retired')),
   resolved_at TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS maintenance_records_status
   ON maintenance_records (status, reported_at DESC);
+
+CREATE INDEX IF NOT EXISTS maintenance_records_unit
+  ON maintenance_records (unit_id, reported_at DESC);
 
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY,

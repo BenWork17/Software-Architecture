@@ -8,31 +8,42 @@ export function mapEquipmentWithStats(equipmentDocs, unitDocs) {
   const statsByEquipment = new Map();
   for (const doc of equipmentDocs) {
     statsByEquipment.set(doc._id, {
+      totalUnits: 0,
       available: 0,
       reservedCount: 0,
       borrowedCount: 0,
       maintenanceCount: 0,
+      retiredCount: 0,
     });
   }
 
   for (const unit of unitDocs) {
     const entry = statsByEquipment.get(unit.equipmentId);
     if (!entry) continue;
+    entry.totalUnits += 1;
     if (unit.status === 'available') entry.available += 1;
     else if (unit.status === 'reserved') entry.reservedCount += 1;
     else if (unit.status === 'borrowed') entry.borrowedCount += 1;
     else if (unit.status === 'maintenance') entry.maintenanceCount += 1;
+    else if (unit.status === 'retired') entry.retiredCount += 1;
   }
 
-  return equipmentDocs.map((doc) => ({
-    id: doc._id,
-    name: doc.name,
-    category: doc.category,
-    description: doc.description,
-    photo: doc.photo,
-    quantity: doc.quantity,
-    ...statsByEquipment.get(doc._id),
-  }));
+  return equipmentDocs.map((doc) => {
+    const stats = statsByEquipment.get(doc._id);
+    const isBorrowingPaused = Boolean(doc.isBorrowingPaused);
+    return {
+      id: doc._id,
+      name: doc.name,
+      category: doc.category,
+      description: doc.description,
+      photo: doc.photo,
+      quantity: doc.quantity,
+      storageLocation: doc.storageLocation ?? '',
+      isBorrowingPaused,
+      ...stats,
+      canBorrow: !isBorrowingPaused && stats.available > 0,
+    };
+  });
 }
 
 export function mapUnit(unitDoc) {
@@ -42,6 +53,7 @@ export function mapUnit(unitDoc) {
     equipmentId: unitDoc.equipmentId,
     status: unitDoc.status,
     conditionNote: unitDoc.conditionNote ?? '',
+    updatedAt: unitDoc.updatedAt ?? null,
   };
 }
 
@@ -139,25 +151,33 @@ export function mapLoanHistory(historyDoc, usersMap) {
 export function mapMaintenanceRecord(recordDoc, { unitMap, loanMap, equipmentMap, usersMap }) {
   const unit = unitMap.get(recordDoc.unitId);
   const eq = unit ? equipmentMap.get(unit.equipmentId) : null;
-  const loan = loanMap.get(recordDoc.loanId);
+  const loan = recordDoc.loanId != null ? loanMap.get(recordDoc.loanId) : null;
   return {
     id: recordDoc._id,
+    ticketCode: recordDoc.ticketCode ?? null,
     unitId: recordDoc.unitId,
-    loanId: recordDoc.loanId,
-    loanItemId: recordDoc.loanItemId,
+    loanId: recordDoc.loanId ?? null,
+    loanItemId: recordDoc.loanItemId ?? null,
     issueType: recordDoc.issueType,
     description: recordDoc.description,
     status: recordDoc.status,
     reportedBy: recordDoc.reportedBy,
     reportedAt: recordDoc.reportedAt,
+    startedAt: recordDoc.startedAt ?? null,
+    handledBy: recordDoc.handledBy ?? null,
+    resolutionNote: recordDoc.resolutionNote ?? '',
+    outcome: recordDoc.outcome ?? null,
     resolvedAt: recordDoc.resolvedAt ?? null,
     unitCode: unit?.code ?? recordDoc.unitCode,
     unitStatus: unit?.status ?? 'maintenance',
+    unitConditionNote: unit?.conditionNote ?? '',
     equipmentId: eq?._id ?? unit?.equipmentId ?? '',
     equipmentName: eq?.name ?? '',
     category: eq?.category ?? '',
-    borrowerName: loan ? (usersMap.get(loan.borrowerId)?.name ?? loan.borrowerId) : '',
+    storageLocation: eq?.storageLocation ?? '',
+    borrowerName: loan ? (usersMap.get(loan.borrowerId)?.name ?? loan.borrowerId) : null,
     reportedByName: usersMap.get(recordDoc.reportedBy)?.name ?? recordDoc.reportedBy,
+    handledByName: recordDoc.handledBy ? (usersMap.get(recordDoc.handledBy)?.name ?? recordDoc.handledBy) : null,
   };
 }
 

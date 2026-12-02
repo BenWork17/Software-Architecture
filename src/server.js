@@ -12,6 +12,7 @@ import {
   userDirectorySyncObserver,
 } from './domain/account-events.js';
 import { LoanEvents, NotificationObserver } from './domain/loan-events.js';
+import { createInventoryModule } from './inventory/cqrs/index.js';
 import { buildAuthChain } from './presentation/auth-middleware.js';
 import { createHttpHandler } from './presentation/http.js';
 
@@ -23,7 +24,7 @@ if (!process.env.MONGODB_URI) {
   process.exit(1);
 }
 
-// --- Kết nối MongoDB thống nhất cho cả Tài khoản (Minh) và Kho / Phiếu mượn (Bảo & Chương) ---
+// --- Kết nối MongoDB thống nhất cho Tài khoản (Minh), Kho / Danh mục / Bảo trì (Nam) và Mượn trả / Báo cáo (Chương, Bảo, Vũ) ---
 const mongo = await connectMongo(process.env.MONGODB_URI, process.env.MONGODB_DB ?? 'kho_thiet_bi');
 
 const accountEvents = new AccountEvents();
@@ -43,10 +44,11 @@ const facade = new AuthFacade(mongo.accounts, mongo.sessions, {
 });
 const auth = { facade, accounts, chain: buildAuthChain(facade, mongo.sessions) };
 const loanService = new LoanService(mongo.loans, loanEvents);
+const inventoryModule = createInventoryModule(mongo.loans);
 const reminderIntervalMs = Number(process.env.REMINDER_INTERVAL_MS ?? 60_000);
 const stopReminders = loanService.reminders.startScheduler(reminderIntervalMs);
 
-const server = createServer(createHttpHandler(loanService, auth));
+const server = createServer(createHttpHandler(loanService, auth, inventoryModule));
 server.listen(Number(process.env.PORT ?? 4173), '127.0.0.1', () => {
   console.log(`Kho Thiết Bị (MongoDB) · http://127.0.0.1:${server.address().port}`);
 });

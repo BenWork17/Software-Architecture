@@ -17,12 +17,12 @@ Nhóm mở rộng bộ khung thành hệ thống quản lý kho theo từng thi�
 
 ## Nam — Danh mục, tồn kho và bảo trì
 
-- [ ] **Quản lý danh mục.** Thêm, sửa và tạm ngừng cho mượn theo loại thiết bị. Mỗi loại có mã, tên, nhóm, mô tả, ảnh và vị trí lưu kho.
-- [ ] **Quản lý từng thiết bị vật lý.** Gán mã duy nhất và ghi tình trạng riêng cho từng chiếc. Ví dụ, loại Máy ảnh Sony A6400 có ba chiếc mang mã `CAM-001`, `CAM-002` và `CAM-003`.
-- [ ] **Quản lý trạng thái thiết bị.** Hỗ trợ các trạng thái có sẵn, đang giữ chỗ, đang cho mượn, đang bảo trì và ngừng sử dụng. Tính tồn khả dụng từ các thiết bị vật lý. Chuyển dữ liệu số lượng hiện tại sang mã từng chiếc khi nâng cấp.
-- [ ] **Nâng cấp màn hình tra cứu.** Tìm theo tên, mã loại hoặc mã từng chiếc. Lọc theo nhóm, tình trạng và khả dụng. Phân trang danh sách dài.
-- [ ] **Quản lý bảo trì.** Xem thiết bị hỏng do Bảo ghi nhận, lập phiếu bảo trì, ghi nội dung xử lý và xác nhận đưa thiết bị về kho.
-- [ ] **Hiển thị lịch sử từng chiếc.** Từ trang chi tiết của một mã thiết bị, thủ kho xem được lượt mượn, lần ghi nhận hỏng và lần bảo trì tương ứng.
+- [x] **Quản lý danh mục.** Thêm, sửa và tạm ngừng cho mượn theo loại thiết bị. Mỗi loại có mã, tên, nhóm, mô tả, ảnh và vị trí lưu kho.
+- [x] **Quản lý từng thiết bị vật lý.** Gán mã duy nhất và ghi tình trạng riêng cho từng chiếc. Ví dụ, loại Máy ảnh Sony A6400 có ba chiếc mang mã `CAM-001`, `CAM-002` và `CAM-003`.
+- [x] **Quản lý trạng thái thiết bị.** Hỗ trợ các trạng thái có sẵn, đang giữ chỗ, đang cho mượn, đang bảo trì và ngừng sử dụng. Tính tồn khả dụng từ các thiết bị vật lý. Chuyển dữ liệu số lượng hiện tại sang mã từng chiếc khi nâng cấp.
+- [x] **Nâng cấp màn hình tra cứu.** Tìm theo tên, mã loại hoặc mã từng chiếc. Lọc theo nhóm, tình trạng và khả dụng. Phân trang danh sách dài.
+- [x] **Quản lý bảo trì.** Xem thiết bị hỏng do Bảo ghi nhận, lập phiếu bảo trì, ghi nội dung xử lý và xác nhận đưa thiết bị về kho.
+- [x] **Hiển thị lịch sử từng chiếc.** Từ trang chi tiết của một mã thiết bị, thủ kho xem được lượt mượn, lần ghi nhận hỏng và lần bảo trì tương ứng.
 
 **Tiêu chí nghiệm thu.** Đưa một chiếc đang bảo trì về kho làm tồn khả dụng tăng đúng một chiếc. Lịch sử của chiếc đó ghi nhận lần bảo trì.
 

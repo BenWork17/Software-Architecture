@@ -2,10 +2,12 @@ import { NotificationObserver } from '../domain/loan-events.js';
 import { backfillLoanHistory, unitCodePrefix } from './migrations.js';
 
 const items = [
-  ['TB-001', 'Máy ảnh Sony A6400', 'imaging', 'Máy ảnh không gương lật với ống kính 16–50 mm.', 'camera', 5],
-  ['TB-002', 'Gimbal DJI Ronin-SC', 'accessories', 'Gimbal 3 trục cho máy ảnh nhỏ gọn.', 'gimbal', 3],
-  ['TB-003', 'Máy ghi âm Zoom H5', 'audio', 'Máy ghi âm cầm tay kèm micro stereo.', 'recorder', 1],
-  ['TB-004', 'Ổ cứng SanDisk Extreme', 'storage', 'Ổ SSD di động 1 TB, kết nối USB-C.', 'ssd', 4],
+  ['TB-001', 'Máy ảnh Sony A6400', 'imaging', 'Máy ảnh không gương lật với ống kính 16–50 mm.', 'camera', 5, 'Tủ chống ẩm A1'],
+  ['TB-002', 'Gimbal DJI Ronin-SC', 'accessories', 'Gimbal 3 trục cho máy ảnh nhỏ gọn.', 'gimbal', 3, 'Kệ phụ kiện B2'],
+  ['TB-003', 'Máy ghi âm Zoom H5', 'audio', 'Máy ghi âm cầm tay kèm micro stereo.', 'recorder', 1, 'Tủ âm thanh A2'],
+  ['TB-004', 'Ổ cứng SanDisk Extreme', 'storage', 'Ổ SSD di động 1 TB, kết nối USB-C.', 'ssd', 4, 'Ngăn lưu trữ C1'],
+  ['TB-005', 'Micro không dây Rode Wireless GO II', 'audio', 'Bộ micro thu âm 2 kênh nhỏ gọn cho phỏng vấn hiện trường.', 'recorder', 2, 'Tủ âm thanh A3'],
+  ['TB-006', 'Chân máy ảnh Benro Tripod', 'accessories', 'Chân máy hợp kim nhôm chịu tải 4 kg kèm đầu bi xoay.', 'gimbal', 3, 'Kệ phụ kiện B1'],
 ];
 
 export function seedDatabase(database, repository) {
@@ -20,7 +22,10 @@ export function seedDatabase(database, repository) {
     const date = (daysAgo) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
     const initialTime = date(7);
 
-    const insertEquipment = database.prepare('INSERT INTO equipment VALUES (?, ?, ?, ?, ?, ?)');
+    const insertEquipment = database.prepare(`
+      INSERT INTO equipment (id, name, category, description, photo, quantity, storage_location, is_borrowing_paused)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+    `);
     const insertUnit = database.prepare(`
       INSERT INTO equipment_units (code, equipment_id, status, condition_note, updated_at)
       VALUES (?, ?, 'available', '', ?)

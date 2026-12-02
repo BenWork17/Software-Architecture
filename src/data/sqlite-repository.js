@@ -1,16 +1,35 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { importChuongLoanTables, migrateDatabase, stageChuongLoanTables } from './migrations.js';
+import {
+  importChuongLoanTables,
+  migrateDatabase,
+  relaxLegacyEquipmentQuantityCheck,
+  stageChuongLoanTables,
+} from './migrations.js';
 import { seedDatabase } from './seed.js';
 
 const equipmentQuery = `
-  SELECT e.*,
+  SELECT e.id, e.name, e.category, e.description, e.photo, e.quantity,
+    e.storage_location AS storageLocation,
+    e.is_borrowing_paused AS isBorrowingPaused,
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id) AS totalUnits,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'available') AS available,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'reserved') AS reservedCount,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'borrowed') AS borrowedCount,
-    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'maintenance') AS maintenanceCount
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'maintenance') AS maintenanceCount,
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'retired') AS retiredCount
   FROM equipment e
 `;
+
+function formatEquipmentRow(row) {
+  if (!row) return undefined;
+  const isBorrowingPaused = Boolean(row.isBorrowingPaused);
+  return {
+    ...row,
+    isBorrowingPaused,
+    canBorrow: !isBorrowingPaused && row.available > 0,
+  };
+}
 
 const loanQuery = `
   SELECT l.id, l.equipment_id AS equipmentId, l.borrower_id AS borrowerId, l.purpose, l.status,
@@ -28,7 +47,9 @@ export class SqliteRepository {
 
   constructor(filename) {
     this.#database = new DatabaseSync(filename);
-    this.#database.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+    this.#database.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+    relaxLegacyEquipmentQuantityCheck(this.#database);
+    this.#database.exec('PRAGMA foreign_keys = ON;');
     this.transaction(() => {
       const hasPreviousTables = stageChuongLoanTables(this.#database);
       this.#database.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
@@ -36,6 +57,10 @@ export class SqliteRepository {
       migrateDatabase(this.#database);
     });
     seedDatabase(this.#database, this);
+  }
+
+  get database() {
+    return this.#database;
   }
 
   close() {
@@ -104,11 +129,11 @@ export class SqliteRepository {
   }
 
   listEquipment() {
-    return this.#database.prepare(`${equipmentQuery} ORDER BY e.id`).all();
+    return this.#database.prepare(`${equipmentQuery} ORDER BY e.id`).all().map(formatEquipmentRow);
   }
 
   findEquipment(id) {
-    return this.#database.prepare(`${equipmentQuery} WHERE e.id = ?`).get(id);
+    return formatEquipmentRow(this.#database.prepare(`${equipmentQuery} WHERE e.id = ?`).get(id));
   }
 
   findAvailableUnits(equipmentId, limit) {
@@ -482,19 +507,26 @@ export class SqliteRepository {
 
   listMaintenanceRecords() {
     return this.#database.prepare(`
-      SELECT m.id, m.unit_id AS unitId, m.loan_id AS loanId, m.loan_item_id AS loanItemId,
-             m.issue_type AS issueType, m.description, m.status,
-             m.reported_by AS reportedBy, m.reported_at AS reportedAt, m.resolved_at AS resolvedAt,
-             eu.code AS unitCode, eu.status AS unitStatus,
+      SELECT m.id, m.ticket_code AS ticketCode, m.unit_id AS unitId, m.loan_id AS loanId,
+             m.loan_item_id AS loanItemId, m.issue_type AS issueType, m.description, m.status,
+             m.reported_by AS reportedBy, m.reported_at AS reportedAt,
+             m.started_at AS startedAt, m.handled_by AS handledBy,
+             m.resolution_note AS resolutionNote, m.outcome, m.resolved_at AS resolvedAt,
+             eu.code AS unitCode, eu.status AS unitStatus, eu.condition_note AS unitConditionNote,
              e.id AS equipmentId, e.name AS equipmentName, e.category,
-             b.name AS borrowerName, r.name AS reportedByName
+             e.storage_location AS storageLocation,
+             b.name AS borrowerName, r.name AS reportedByName, h.name AS handledByName
       FROM maintenance_records m
       JOIN equipment_units eu ON eu.id = m.unit_id
       JOIN equipment e ON e.id = eu.equipment_id
-      JOIN loans l ON l.id = m.loan_id
-      JOIN users b ON b.id = l.borrower_id
+      LEFT JOIN loans l ON l.id = m.loan_id
+      LEFT JOIN users b ON b.id = l.borrower_id
       JOIN users r ON r.id = m.reported_by
-      ORDER BY m.reported_at DESC, m.id DESC
+      LEFT JOIN users h ON h.id = m.handled_by
+      ORDER BY
+        CASE m.status WHEN 'pending' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END ASC,
+        m.reported_at DESC,
+        m.id DESC
     `).all();
   }
 
@@ -604,5 +636,279 @@ export class SqliteRepository {
   markAllRead(userId, readAt) {
     return this.#database.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL')
       .run(readAt, userId).changes;
+  }
+
+  // ---- Phân hệ Nam (CQRS): Danh mục, Thiết bị vật lý, Bảo trì & Lịch sử từng chiếc ----
+
+  listEquipmentIds() {
+    return this.#database.prepare('SELECT id FROM equipment').all().map((row) => row.id);
+  }
+
+  createEquipmentCatalog({ id, name, category, description, photo, storageLocation, isBorrowingPaused, initialUnits }) {
+    this.#database.prepare(`
+      INSERT INTO equipment (
+        id, name, category, description, photo, quantity, storage_location, is_borrowing_paused
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      name,
+      category,
+      description,
+      photo,
+      initialUnits,
+      storageLocation ?? '',
+      isBorrowingPaused ? 1 : 0
+    );
+  }
+
+  updateEquipmentCatalog(id, { name, category, description, photo, storageLocation }) {
+    this.#database.prepare(`
+      UPDATE equipment
+      SET name = ?, category = ?, description = ?, photo = ?, storage_location = ?
+      WHERE id = ?
+    `).run(name, category, description, photo, storageLocation ?? '', id);
+  }
+
+  setEquipmentBorrowingPaused(id, paused) {
+    this.#database.prepare('UPDATE equipment SET is_borrowing_paused = ? WHERE id = ?')
+      .run(paused ? 1 : 0, id);
+  }
+
+  listAllUnitCodes() {
+    return this.#database.prepare('SELECT code FROM equipment_units').all().map((row) => row.code);
+  }
+
+  listUnitsByEquipmentIds(equipmentIds) {
+    if (!equipmentIds.length) return new Map();
+    const placeholders = equipmentIds.map(() => '?').join(', ');
+    const rows = this.#database.prepare(`
+      SELECT eu.id, eu.code, eu.equipment_id AS equipmentId, eu.status,
+             eu.condition_note AS conditionNote, eu.updated_at AS updatedAt,
+             (
+               SELECT m.id FROM maintenance_records m
+               WHERE m.unit_id = eu.id AND m.status IN ('pending', 'in_progress')
+               ORDER BY m.reported_at DESC, m.id DESC
+               LIMIT 1
+             ) AS openMaintenanceId,
+             (
+               SELECT m.status FROM maintenance_records m
+               WHERE m.unit_id = eu.id AND m.status IN ('pending', 'in_progress')
+               ORDER BY m.reported_at DESC, m.id DESC
+               LIMIT 1
+             ) AS openMaintenanceStatus
+      FROM equipment_units eu
+      WHERE eu.equipment_id IN (${placeholders})
+      ORDER BY eu.code ASC
+    `).all(...equipmentIds);
+
+    const byEquipment = new Map();
+    for (const row of rows) {
+      const list = byEquipment.get(row.equipmentId) ?? [];
+      list.push(row);
+      byEquipment.set(row.equipmentId, list);
+    }
+    return byEquipment;
+  }
+
+  findUnitByRef(unitRef) {
+    const ref = String(unitRef ?? '').trim();
+    if (!ref) return undefined;
+
+    const baseSelect = `
+      SELECT eu.id, eu.code, eu.equipment_id AS equipmentId, eu.status,
+             eu.condition_note AS conditionNote, eu.updated_at AS updatedAt,
+             e.name AS equipmentName, e.category, e.storage_location AS storageLocation,
+             e.is_borrowing_paused AS isBorrowingPaused
+      FROM equipment_units eu
+      JOIN equipment e ON e.id = eu.equipment_id
+    `;
+
+    if (/^\d+$/.test(ref)) {
+      const byId = this.#database.prepare(`${baseSelect} WHERE eu.id = ?`).get(Number(ref));
+      if (byId) return { ...byId, isBorrowingPaused: Boolean(byId.isBorrowingPaused) };
+    }
+
+    const byCode = this.#database.prepare(`${baseSelect} WHERE UPPER(eu.code) = UPPER(?)`).get(ref);
+    return byCode ? { ...byCode, isBorrowingPaused: Boolean(byCode.isBorrowingPaused) } : undefined;
+  }
+
+  insertEquipmentUnit({ code, equipmentId, status, conditionNote, updatedAt }) {
+    const result = this.#database.prepare(`
+      INSERT INTO equipment_units (code, equipment_id, status, condition_note, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(code, equipmentId, status, conditionNote ?? '', updatedAt);
+    const id = Number(result.lastInsertRowid);
+
+    this.#database.prepare(`
+      UPDATE equipment
+      SET quantity = (SELECT COUNT(*) FROM equipment_units WHERE equipment_id = ?)
+      WHERE id = ?
+    `).run(equipmentId, equipmentId);
+
+    return { id, code };
+  }
+
+  updateEquipmentUnit(unitId, { status, conditionNote, updatedAt, expectedStatus = null }) {
+    if (expectedStatus) {
+      const result = this.#database.prepare(`
+        UPDATE equipment_units
+        SET status = ?, condition_note = ?, updated_at = ?
+        WHERE id = ? AND status = ?
+      `).run(status, conditionNote ?? '', updatedAt, unitId, expectedStatus);
+      return result.changes === 1;
+    }
+
+    const result = this.#database.prepare(`
+      UPDATE equipment_units
+      SET status = ?, condition_note = ?, updated_at = ?
+      WHERE id = ?
+    `).run(status, conditionNote ?? '', updatedAt, unitId);
+    return result.changes === 1;
+  }
+
+  addUnitStatusLog({ unitId, fromStatus = null, toStatus, note = '', actorId = null, createdAt }) {
+    this.#database.prepare(`
+      INSERT INTO unit_status_logs (unit_id, from_status, to_status, note, actor_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(unitId, fromStatus, toStatus, note, actorId, createdAt);
+  }
+
+  findMaintenanceRecordById(id) {
+    return this.#database.prepare(`
+      SELECT m.id, m.ticket_code AS ticketCode, m.unit_id AS unitId, m.loan_id AS loanId,
+             m.loan_item_id AS loanItemId, m.issue_type AS issueType, m.description, m.status,
+             m.reported_by AS reportedBy, m.reported_at AS reportedAt,
+             m.started_at AS startedAt, m.handled_by AS handledBy,
+             m.resolution_note AS resolutionNote, m.outcome, m.resolved_at AS resolvedAt,
+             eu.code AS unitCode, eu.status AS unitStatus, eu.condition_note AS unitConditionNote,
+             e.id AS equipmentId, e.name AS equipmentName, e.category,
+             e.storage_location AS storageLocation,
+             b.name AS borrowerName, r.name AS reportedByName, h.name AS handledByName
+      FROM maintenance_records m
+      JOIN equipment_units eu ON eu.id = m.unit_id
+      JOIN equipment e ON e.id = eu.equipment_id
+      LEFT JOIN loans l ON l.id = m.loan_id
+      LEFT JOIN users b ON b.id = l.borrower_id
+      JOIN users r ON r.id = m.reported_by
+      LEFT JOIN users h ON h.id = m.handled_by
+      WHERE m.id = ?
+    `).get(id);
+  }
+
+  findOpenMaintenanceByUnitId(unitId) {
+    return this.#database.prepare(`
+      SELECT id, ticket_code AS ticketCode FROM maintenance_records
+      WHERE unit_id = ? AND status IN ('pending', 'in_progress')
+      ORDER BY reported_at DESC, id DESC
+      LIMIT 1
+    `).get(unitId);
+  }
+
+  createProactiveMaintenance({ unitId, issueType, description, reportedBy, reportedAt, resolutionNote, formatTicketCode }) {
+    const inserted = this.#database.prepare(`
+      INSERT INTO maintenance_records (
+        unit_id, loan_id, loan_item_id, issue_type, description, status,
+        reported_by, reported_at, started_at, handled_by, resolution_note
+      ) VALUES (?, NULL, NULL, ?, ?, 'in_progress', ?, ?, ?, ?, ?)
+    `).run(
+      unitId,
+      issueType,
+      description,
+      reportedBy,
+      reportedAt,
+      reportedAt,
+      reportedBy,
+      resolutionNote ?? ''
+    );
+
+    const id = Number(inserted.lastInsertRowid);
+    const ticketCode = formatTicketCode(id);
+    this.#database.prepare('UPDATE maintenance_records SET ticket_code = ? WHERE id = ?').run(ticketCode, id);
+    return { id, ticketCode };
+  }
+
+  updateMaintenanceRecord(id, { ticketCode, status, startedAt, handledBy, resolutionNote, outcome, resolvedAt, expectedStatuses = null }) {
+    const hasOutcome = outcome !== undefined;
+    const hasResolvedAt = resolvedAt !== undefined;
+    const sets = [
+      'ticket_code = ?',
+      'status = ?',
+      'started_at = ?',
+      'handled_by = ?',
+      'resolution_note = ?',
+    ];
+    const params = [ticketCode, status, startedAt, handledBy, resolutionNote];
+    if (hasOutcome) {
+      sets.push('outcome = ?');
+      params.push(outcome);
+    }
+    if (hasResolvedAt) {
+      sets.push('resolved_at = ?');
+      params.push(resolvedAt);
+    }
+    let where = 'WHERE id = ?';
+    params.push(id);
+    if (expectedStatuses?.length) {
+      where += ` AND status IN (${expectedStatuses.map(() => '?').join(', ')})`;
+      params.push(...expectedStatuses);
+    }
+    const result = this.#database.prepare(`UPDATE maintenance_records SET ${sets.join(', ')} ${where}`).run(...params);
+    return result.changes === 1;
+  }
+
+  getUnitHistoryRecords(unitId) {
+    const loans = this.#database.prepare(`
+      SELECT li.id AS loanItemId, li.loan_id AS loanId, li.status AS itemStatus,
+             li.handover_accessories_ok AS handoverAccessoriesOk,
+             li.handover_condition AS handoverCondition,
+             li.handover_note AS handoverNote,
+             li.handed_over_at AS handedOverAt,
+             li.return_accessories_status AS returnAccessoriesStatus,
+             li.return_condition AS returnCondition,
+             li.return_note AS returnNote,
+             li.returned_at AS returnedAt,
+             l.purpose, l.status AS loanStatus, l.created_at AS loanCreatedAt, l.due_at AS dueAt,
+             b.name AS borrowerName,
+             hs.name AS handedOverByName,
+             rs.name AS returnedByName
+      FROM loan_items li
+      JOIN loans l ON l.id = li.loan_id
+      JOIN users b ON b.id = l.borrower_id
+      LEFT JOIN users hs ON hs.id = li.handed_over_by
+      LEFT JOIN users rs ON rs.id = li.returned_by
+      WHERE li.unit_id = ?
+      ORDER BY COALESCE(li.handed_over_at, l.created_at) DESC, li.id DESC
+    `).all(unitId).map((row) => ({
+      ...row,
+      handoverAccessoriesOk: row.handoverAccessoriesOk === null ? null : Boolean(row.handoverAccessoriesOk),
+    }));
+
+    const maintenanceRecords = this.#database.prepare(`
+      SELECT m.id, m.ticket_code AS ticketCode, m.loan_id AS loanId, m.loan_item_id AS loanItemId,
+             m.issue_type AS issueType, m.description, m.status,
+             m.reported_by AS reportedBy, m.reported_at AS reportedAt,
+             m.started_at AS startedAt, m.handled_by AS handledBy,
+             m.resolution_note AS resolutionNote, m.outcome, m.resolved_at AS resolvedAt,
+             r.name AS reportedByName, h.name AS handledByName, b.name AS borrowerName
+      FROM maintenance_records m
+      JOIN users r ON r.id = m.reported_by
+      LEFT JOIN users h ON h.id = m.handled_by
+      LEFT JOIN loans l ON l.id = m.loan_id
+      LEFT JOIN users b ON b.id = l.borrower_id
+      WHERE m.unit_id = ?
+      ORDER BY m.reported_at DESC, m.id DESC
+    `).all(unitId);
+
+    const statusLogs = this.#database.prepare(`
+      SELECT s.id, s.from_status AS fromStatus, s.to_status AS toStatus,
+             s.note, s.actor_id AS actorId, s.created_at AS createdAt,
+             u.name AS actorName
+      FROM unit_status_logs s
+      LEFT JOIN users u ON u.id = s.actor_id
+      WHERE s.unit_id = ?
+      ORDER BY s.created_at DESC, s.id DESC
+    `).all(unitId);
+
+    return { loans, maintenanceRecords, statusLogs };
   }
 }
