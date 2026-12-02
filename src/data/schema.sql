@@ -92,6 +92,21 @@ CREATE TABLE IF NOT EXISTS loan_items (
 
 CREATE INDEX IF NOT EXISTS loan_items_loan ON loan_items (loan_id);
 CREATE INDEX IF NOT EXISTS loan_items_unit ON loan_items (unit_id);
+CREATE UNIQUE INDEX IF NOT EXISTS loan_items_unique_active_unit
+  ON loan_items (unit_id) WHERE status IN ('reserved', 'borrowed');
+
+CREATE TABLE IF NOT EXISTS loan_history (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id),
+  actor_id TEXT REFERENCES users(id),
+  action TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  note TEXT,
+  occurred_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS loan_history_by_loan ON loan_history (loan_id, id);
 
 CREATE TABLE IF NOT EXISTS loan_extensions (
   id INTEGER PRIMARY KEY,

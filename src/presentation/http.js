@@ -258,6 +258,11 @@ export function createHttpHandler(service, inventoryModule) {
           return json(response, 200, service.markAllRead(user));
         }
 
+        const detailPath = /^\/api\/loans\/(\d+)$/.exec(pathname);
+        if (method === 'GET' && detailPath) {
+          return json(response, 200, service.getLoan(user, Number(detailPath[1])));
+        }
+
         const actionPath = /^\/api\/loans\/(\d+)\/actions$/.exec(pathname);
         if (method === 'POST' && actionPath) {
           const { action, ...rest } = await readObject(request);

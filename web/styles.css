@@ -546,3 +546,11 @@ dialog .form-error { color: var(--attention); margin: 10px 0 0; font-size: .86re
   .form-grid-2, .form-grid-3, .unit-manage-controls { grid-template-columns: 1fr; }
   .history-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.loan-search { margin-bottom: 12px; }
+.loan-detail-section { margin-block: 14px; }
+.loan-detail-section h3 { font-size: .96rem; }
+.loan-detail-lines { list-style: none; padding: 0; margin: 3px 0 0; }
+.loan-detail-lines li { border-bottom: 1px solid var(--line); padding: 7px 0; overflow-wrap: anywhere; }
+.loan-detail-lines :is(time, small) { display: block; color: var(--muted); font-size: .82rem; }
+.loan-detail-lines p { margin: 4px 0 0; white-space: pre-wrap; }
+.loan-line-stock { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; }

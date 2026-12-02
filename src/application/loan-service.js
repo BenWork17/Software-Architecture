@@ -1,5 +1,6 @@
 import {
   AppError,
+  availableLoanActions,
   calculateDueDate,
   loanCategories,
   nextLoanStatus,
@@ -15,6 +16,15 @@ function assertPositiveId(id, notFoundMessage) {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
     throw new AppError(404, notFoundMessage);
   }
+}
+
+function readActionNote(action, note) {
+  if (note != null && (typeof note !== 'string' || note.trim().length > 240)) {
+    throw new AppError(400, 'Ghi chú tối đa 240 ký tự.');
+  }
+  const trimmed = note?.trim() || null;
+  if (action === 'reject' && !trimmed) throw new AppError(400, 'Vui lòng nhập lý do từ chối.');
+  return trimmed;
 }
 
 export class LoanService {
@@ -36,11 +46,26 @@ export class LoanService {
     return this.#clock;
   }
 
-  #enrichLoan(loan) {
+  #enrichLoan(loan, user) {
     return {
       ...loan,
       summary: summarizeLoan(loan, this.#clock()),
+      actions: availableLoanActions(loan, user),
     };
+  }
+
+  #visibleLoan(user, id) {
+    assertPositiveId(id, 'Không tìm thấy phiếu mượn.');
+    const loan = this.#repository.findLoan(id);
+    if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
+      throw new AppError(404, 'Không tìm thấy phiếu mượn.');
+    }
+    return loan;
+  }
+
+  getLoan(user, id) {
+    const loan = this.#visibleLoan(user, id);
+    return { ...this.#enrichLoan(loan, user), history: this.#repository.listLoanHistory(id) };
   }
 
   getDemoUser(role) {
@@ -51,7 +76,7 @@ export class LoanService {
     return {
       user,
       equipment: this.#repository.listEquipment(),
-      loans: this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan)),
+      loans: this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan, user)),
       notifications: this.#repository.listNotifications(user.id),
       maintenance: user.role === 'staff' ? this.#repository.listMaintenanceRecords() : [],
     };
@@ -88,13 +113,17 @@ export class LoanService {
         }
       }
 
+      const occurredAt = this.#clock().toISOString();
       const created = this.#repository.addLoan({
         borrowerId: user.id,
         purpose,
         lines,
-        createdAt: this.#clock().toISOString(),
+        createdAt: occurredAt,
       });
-      return this.#enrichLoan(created);
+      this.#repository.addLoanHistory({
+        id: created.id, actorId: user.id, action: 'request', toStatus: 'pending', occurredAt,
+      });
+      return this.#enrichLoan(created, user);
     });
   }
 
@@ -102,15 +131,10 @@ export class LoanService {
     if (action === 'handover') return this.handoverLoan(user, id, payload);
     if (action === 'return') return this.returnLoanItems(user, id, payload);
 
-    assertPositiveId(id, 'Không tìm thấy phiếu mượn.');
-
     return this.#repository.transaction(() => {
-      const loan = this.#repository.findLoan(id);
-      if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
-        throw new AppError(404, 'Không tìm thấy phiếu mượn.');
-      }
-
+      const loan = this.#visibleLoan(user, id);
       const status = nextLoanStatus(loan, action, user);
+      const note = readActionNote(action, payload.note);
       const now = this.#clock();
       const occurredAt = now.toISOString();
 
@@ -129,7 +153,7 @@ export class LoanService {
           if (availableUnits.length < line.quantity) {
             throw new AppError(
               409,
-              `Thiết bị ${line.equipmentName} không đủ tồn khả dụng (cần ${line.quantity}, hiện còn ${availableUnits.length}).`
+              `Thiết bị ${line.equipmentName} (${line.equipmentId}) không đủ tồn khả dụng (cần ${line.quantity}, hiện còn ${availableUnits.length}).`
             );
           }
           for (const unit of availableUnits) {
@@ -140,10 +164,16 @@ export class LoanService {
         this.#repository.reserveLoanUnits(id, allocations, occurredAt);
       }
 
+      if (action === 'cancel' && loan.status === 'approved') this.#repository.releaseReservedUnits(id, occurredAt);
       this.#repository.updateLoan(id, status, occurredAt, loan.dueAt);
+      this.#repository.addLoanHistory({
+        id, actorId: user.id, action, fromStatus: loan.status, toStatus: status, note, occurredAt,
+      });
       const changedLoan = this.#repository.findLoan(id);
-      this.#events.publish({ type: status, loan: changedLoan, occurredAt });
-      return this.#enrichLoan(changedLoan);
+      if (action !== 'cancel' || loan.status === 'approved') {
+        this.#events.publish({ type: status, loan: changedLoan, occurredAt });
+      }
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 
@@ -164,9 +194,13 @@ export class LoanService {
       const dueAt = calculateDueDate(loanCategories(loan), now);
 
       this.#repository.recordHandover(id, inspections, user.id, dueAt, occurredAt);
+      this.#repository.addLoanHistory({
+        id, actorId: user.id, action: 'handover', fromStatus: loan.status, toStatus: 'borrowed',
+        note: readActionNote('handover', payload.note), occurredAt,
+      });
       const changedLoan = this.#repository.findLoan(id);
       this.#events.publish({ type: 'borrowed', loan: changedLoan, occurredAt });
-      return this.#enrichLoan(changedLoan);
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 
@@ -185,6 +219,10 @@ export class LoanService {
       const occurredAt = this.#clock().toISOString();
       const { remaining } = this.#repository.recordItemReturns(id, entries, user.id, occurredAt);
       const changedLoan = this.#repository.findLoan(id);
+      this.#repository.addLoanHistory({
+        id, actorId: user.id, action: remaining === 0 ? 'return' : 'partial_return', fromStatus: loan.status,
+        toStatus: changedLoan.status, note: readActionNote('return', payload.note), occurredAt,
+      });
 
       this.#events.publish({
         type: remaining === 0 ? 'returned' : 'item_returned',
@@ -192,7 +230,7 @@ export class LoanService {
         returnedItems: entries,
         occurredAt,
       });
-      return this.#enrichLoan(changedLoan);
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 
@@ -220,13 +258,17 @@ export class LoanService {
       });
 
       const changedLoan = this.#repository.findLoan(loanId);
+      this.#repository.addLoanHistory({
+        id: loanId, actorId: user.id, action: 'extension_request', fromStatus: loan.status,
+        toStatus: changedLoan.status, note: validated.reason, occurredAt,
+      });
       this.#events.publish({
         type: 'extension_requested',
         loan: changedLoan,
         extension,
         occurredAt,
       });
-      return this.#enrichLoan(changedLoan);
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 
@@ -263,13 +305,17 @@ export class LoanService {
       });
 
       const changedLoan = this.#repository.findLoan(loanId);
+      this.#repository.addLoanHistory({
+        id: loanId, actorId: user.id, action: status === 'approved' ? 'extension_approve' : 'extension_reject',
+        fromStatus: loan.status, toStatus: changedLoan.status, note: reviewNote || null, occurredAt,
+      });
       this.#events.publish({
         type: status === 'approved' ? 'extension_approved' : 'extension_rejected',
         loan: changedLoan,
         extension: updatedExtension,
         occurredAt,
       });
-      return this.#enrichLoan(changedLoan);
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 

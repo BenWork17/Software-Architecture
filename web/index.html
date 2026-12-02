@@ -31,7 +31,7 @@
           <div class="role-menu">
             <p>Tài khoản demo</p>
             <button type="button" data-role="student"><span data-icon="user"></span> Sinh viên</button>
-            <button type="button" data-role="staff"><span data-icon="shield"></span> Nhân viên</button>
+            <button type="button" data-role="staff"><span data-icon="shield"></span> Thủ kho</button>
           </div>
         </details>
       </div>
@@ -115,8 +115,13 @@
     <section id="phieu-muon" class="page-view secondary-view" aria-labelledby="loans-heading" hidden>
       <div class="section-heading">
         <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn &amp; hạn trả</h1><p id="loan-description"></p></div>
+        <button type="button" class="button primary" id="new-loan" hidden><span data-icon="plus"></span> Tạo phiếu mượn</button>
         <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra quá hạn</button>
       </div>
+      <label class="search loan-search" hidden>
+        <span data-icon="search"></span>
+        <input type="search" id="loan-search" placeholder="Tìm người mượn hoặc mã thiết bị" aria-label="Tìm người mượn hoặc mã thiết bị">
+      </label>
       <div id="loan-filters" class="filters" aria-label="Lọc phiếu mượn theo trạng thái"></div>
       <div id="loans-list" class="item-list"></div>
 
@@ -196,6 +201,23 @@
       <div class="dialog-actions">
         <button type="button" class="button secondary" data-close-dialog="loan-dialog">Đóng</button>
         <button type="submit" class="button primary">Gửi yêu cầu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="loan-detail" class="dialog-medium" aria-labelledby="loan-detail-title">
+    <div class="dialog-heading">
+      <h2 id="loan-detail-title" tabindex="-1">Chi tiết phiếu mượn</h2>
+      <button class="icon-button" type="button" data-close-dialog="loan-detail" aria-label="Đóng"><span data-icon="close"></span></button>
+    </div>
+    <div id="loan-detail-body"></div>
+    <form id="loan-decision-form" hidden>
+      <label for="loan-decision-note" id="loan-decision-label">Ghi chú</label>
+      <textarea id="loan-decision-note" rows="3" maxlength="240"></textarea>
+      <p class="form-error" id="loan-decision-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="loan-detail">Quay lại</button>
+        <button type="submit" class="button primary" id="loan-decision-submit">Xác nhận</button>
       </div>
     </form>
   </dialog>
