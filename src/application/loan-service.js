@@ -70,13 +70,13 @@ export class LoanService {
       equipment: this.#repository.listEquipment(),
       loans: this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan, user)),
       notifications: this.#repository.listNotifications(user.id),
-      maintenance: user.role === 'staff' ? this.#repository.listMaintenanceRecords() : [],
+      maintenance: ['staff', 'admin'].includes(user.role) ? this.#repository.listMaintenanceRecords() : [],
     };
   }
 
   listMaintenance(user) {
-    if (user.role !== 'staff') {
-      throw new AppError(403, 'Chỉ thủ kho có quyền xem danh sách thiết bị chờ bảo trì.');
+    if (!['staff', 'admin'].includes(user.role)) {
+      throw new AppError(403, 'Chỉ thủ kho và quản trị viên có quyền xem danh sách thiết bị chờ bảo trì.');
     }
     return this.#repository.listMaintenanceRecords();
   }

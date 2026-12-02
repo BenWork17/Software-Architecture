@@ -23,15 +23,14 @@
           <span class="unread-indicator" hidden></span>
         </a>
         <details class="role-picker">
-          <summary aria-label="Đổi tài khoản demo">
-            <span class="avatar" id="avatar">MA</span>
-            <span class="account-text"><strong id="user-name">Minh Anh</strong><small id="user-role">Sinh viên</small></span>
+          <summary aria-label="Mở menu tài khoản">
+            <span class="avatar" id="avatar">?</span>
+            <span class="account-text"><strong id="user-name">Chưa đăng nhập</strong><small id="user-role"></small></span>
             <span class="account-chevron" data-icon="chevronDown"></span>
           </summary>
           <div class="role-menu">
-            <p>Tài khoản demo</p>
-            <button type="button" data-role="student"><span data-icon="user"></span> Sinh viên</button>
-            <button type="button" data-role="staff"><span data-icon="shield"></span> Thủ kho</button>
+            <p id="account-detail"></p>
+            <button type="button" id="logout-btn"><span data-icon="user"></span> Đăng xuất</button>
           </div>
         </details>
       </div>
@@ -105,7 +104,48 @@
       </div>
       <div id="notifications-list" class="item-list"></div>
     </section>
+
+    <section id="tai-khoan" class="page-view secondary-view" aria-labelledby="accounts-heading" hidden>
+      <div class="section-heading">
+        <div><h1 id="accounts-heading" tabindex="-1">Quản lý tài khoản</h1><p id="account-count"></p></div>
+        <label class="search">
+          <span data-icon="search"></span>
+          <input type="search" id="account-search" placeholder="Tìm theo tên hoặc mã sinh viên" aria-label="Tìm theo tên hoặc mã sinh viên">
+        </label>
+      </div>
+      <form id="account-form" class="account-form" novalidate>
+        <h2>Tạo tài khoản</h2>
+        <div class="account-form-grid">
+          <label>Tên đăng nhập<input id="account-new-username" required autocomplete="off"></label>
+          <label>Họ tên<input id="account-new-name" required autocomplete="off"></label>
+          <label>Vai trò
+            <select id="account-new-role">
+              <option value="student">Sinh viên</option>
+              <option value="staff">Thủ kho</option>
+              <option value="admin">Quản trị viên</option>
+            </select>
+          </label>
+          <label id="account-new-code-field">Mã sinh viên<input id="account-new-code" autocomplete="off"></label>
+          <label>Mật khẩu<input id="account-new-password" type="password" required autocomplete="new-password"></label>
+        </div>
+        <p class="form-error" id="account-form-error" role="alert" hidden></p>
+        <button type="submit" class="button primary small"><span data-icon="plus"></span> Tạo tài khoản</button>
+      </form>
+      <div id="accounts-list" class="item-list"></div>
+    </section>
   </main>
+
+  <section id="login-view" class="login-view" aria-labelledby="login-heading" hidden>
+    <form id="login-form" class="login-card">
+      <span class="brand-icon" data-icon="box"></span>
+      <h1 id="login-heading">Đăng nhập Kho Thiết Bị</h1>
+      <label>Tên đăng nhập<input id="login-username" autocomplete="username" required></label>
+      <label>Mật khẩu<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" id="login-error" role="alert" hidden></p>
+      <button type="submit" class="button primary">Đăng nhập</button>
+      <p class="login-hint">Demo: <code>sv01 / student123</code> · <code>thukho / staff123</code> · <code>admin / admin123</code></p>
+    </form>
+  </section>
 
   <footer class="wrap site-footer">
     <span data-icon="box"></span> Kho Thiết Bị <span class="footer-divider"></span> Đồ án Kiến trúc phần mềm
@@ -119,6 +159,7 @@
       <a href="#tong-quan" aria-current="page"><span data-icon="home"></span> Tổng quan</a>
       <a href="#phieu-muon"><span data-icon="clipboard"></span> Phiếu mượn</a>
       <a href="#thong-bao"><span data-icon="bell"></span> Thông báo <span class="unread-indicator" hidden></span></a>
+      <a href="#tai-khoan" id="nav-accounts" hidden><span data-icon="shield"></span> Tài khoản</a>
     </div>
   </nav>
 

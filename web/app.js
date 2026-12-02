@@ -23,6 +23,7 @@ const views = {
   'tong-quan': 'Tổng quan',
   'phieu-muon': 'Phiếu mượn',
   'thong-bao': 'Thông báo',
+  'tai-khoan': 'Tài khoản',
 };
 
 const categories = {
@@ -95,7 +96,7 @@ const loanHistoryLabels = {
   migration: 'Chuyển dữ liệu cũ',
 };
 
-const roleLabels = { student: 'Sinh viên', staff: 'Thủ kho' };
+const roleLabels = { student: 'Sinh viên', staff: 'Thủ kho', admin: 'Quản trị viên' };
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
 const byId = (id) => document.getElementById(id);
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -124,7 +125,7 @@ const extensionReviewDialog = byId('extension-review-dialog');
 
 const allDialogs = [loanDialog, loanDetailDialog, handoverDialog, returnDialog, extensionDialog, extensionReviewDialog];
 
-let currentRole = localStorage.getItem('equipment-demo-role') === 'staff' ? 'staff' : 'student';
+let currentRole = 'student';
 let dashboard;
 let category = 'all';
 let loanFilter = 'all';
@@ -154,6 +155,7 @@ function formatLoanTitle(loan) {
 
 function pageFromHash() {
   const key = location.hash.slice(1);
+  if (key === 'tai-khoan' && currentRole !== 'admin') return 'tong-quan';
   return Object.hasOwn(views, key) ? key : 'tong-quan';
 }
 
@@ -172,15 +174,47 @@ function showPage(focus = false) {
   }
 }
 
-async function api(path, { method = 'GET', payload, role = currentRole } = {}) {
+class SessionExpiredError extends Error {}
+
+async function api(path, { method = 'GET', payload } = {}) {
   const response = await fetch(`/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Demo-Role': role },
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   const result = await response.json();
+  if (response.status === 401 && path !== '/auth/login') {
+    showLogin(result.message);
+    throw new SessionExpiredError(result.message);
+  }
+  if (response.status === 403 && /khóa/i.test(result.message ?? '')) {
+    showLogin(result.message);
+    throw new SessionExpiredError(result.message);
+  }
   if (!response.ok) throw new Error(result.message);
   return result;
+}
+
+// ---- Đăng nhập / đăng xuất ----
+function showLogin(message = '') {
+  dashboard = null;
+  loanFilter = 'all';
+  byId('loan-search').value = '';
+  document.body.classList.add('logged-out');
+  byId('login-view').hidden = false;
+  for (const id of Object.keys(views)) byId(id).hidden = true;
+  byId('load-status').hidden = true;
+  for (const dialogEl of allDialogs) if (dialogEl.open) dialogEl.close();
+  const error = byId('login-error');
+  error.textContent = message;
+  error.hidden = !message;
+  byId('login-username').focus();
+}
+
+function hideLogin() {
+  document.body.classList.remove('logged-out');
+  byId('login-view').hidden = true;
 }
 
 function notify(message, isError = false) {
@@ -199,7 +233,7 @@ function renderEquipment() {
   const filtered = dashboard.equipment.filter((item) =>
     (category === 'all' || item.category === category) && normalize(`${item.name} ${item.id}`).includes(query)
   );
-  const staff = currentRole === 'staff';
+  const staff = currentRole !== 'student';
   byId('catalog-count').textContent = `Hiển thị ${filtered.length} / ${dashboard.equipment.length} loại thiết bị`;
   for (const button of byId('categories').querySelectorAll('button')) {
     button.setAttribute('aria-pressed', button.dataset.category === category);
@@ -225,7 +259,7 @@ function renderEquipment() {
 }
 
 function renderMetrics() {
-  const staff = currentRole === 'staff';
+  const staff = currentRole !== 'student';
   const available = dashboard.equipment.reduce((total, item) => total + item.available, 0);
   const pendingOrHandover = dashboard.loans.filter((loan) =>
     loan.status === 'pending' || loan.status === 'approved' || Boolean(loan.summary?.pendingExtension)
@@ -304,15 +338,19 @@ function renderExtensionBox(loan, staff) {
 
 function renderLoans() {
   const staff = currentRole === 'staff';
-  byId('loan-description').textContent = staff
-    ? 'Duyệt phiếu, kiểm tra bàn giao theo mã thiết bị, xử lý gia hạn và nhận trả từng chiếc.'
-    : 'Theo dõi hạn trả, tình trạng từng thiết bị và kết quả gia hạn của bạn.';
+  const student = currentRole === 'student';
+  const descriptions = {
+    staff: 'Duyệt phiếu, kiểm tra bàn giao theo mã thiết bị, xử lý gia hạn và nhận trả từng chiếc.',
+    student: 'Theo dõi hạn trả, tình trạng từng thiết bị và kết quả gia hạn của bạn.',
+    admin: 'Xem phiếu mượn, hạn trả và lịch sử xử lý của toàn kho.',
+  };
+  byId('loan-description').textContent = descriptions[currentRole];
   byId('check-overdue').hidden = !staff;
-  byId('new-loan').hidden = staff;
-  byId('loan-search').closest('label').hidden = !staff;
+  byId('new-loan').hidden = !student;
+  byId('loan-search').closest('label').hidden = student;
 
   renderLoanFilters();
-  const search = staff ? normalize(byId('loan-search').value) : '';
+  const search = student ? '' : normalize(byId('loan-search').value);
   const filteredLoans = dashboard.loans.filter((loan) => {
     if (!matchesLoanFilter(loan, loanFilter)) return false;
     if (!search) return true;
@@ -391,12 +429,10 @@ function renderLoans() {
           buttons.push(`<button type="button" class="button small secondary" data-open-review="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xử lý gia hạn</button>`);
         }
       }
-    } else {
-      if (summary.canRequestExtension) {
-        buttons.push(`<button type="button" class="button small secondary" data-open-extension="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xin gia hạn</button>`);
-      }
+    } else if (student && summary.canRequestExtension) {
+      buttons.push(`<button type="button" class="button small secondary" data-open-extension="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xin gia hạn</button>`);
     }
-    if (loan.actions.includes('cancel')) {
+    if ((staff || student) && loan.actions.includes('cancel')) {
       buttons.push(`<button type="button" class="button small secondary" data-action="cancel" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>Hủy phiếu</button>`);
     }
 
@@ -422,7 +458,7 @@ function renderLoans() {
 
 function renderMaintenance() {
   const section = byId('maintenance-section');
-  const staff = currentRole === 'staff';
+  const staff = currentRole !== 'student';
   section.hidden = !staff;
   if (!staff) return;
 
@@ -468,20 +504,22 @@ function renderNotifications() {
 }
 
 function renderDashboard() {
-  const { name, role } = dashboard.user;
+  const { name, role, username, studentCode } = dashboard.user;
+  currentRole = role;
+  hideLogin();
   byId('user-name').textContent = name;
   byId('user-role').textContent = roleLabels[role];
-  byId('avatar').textContent = name.split(' ').map((word) => word[0]).join('');
-  rolePicker.querySelector('summary').setAttribute('aria-label', `${name}, ${roleLabels[role]}. Đổi tài khoản demo`);
-  for (const button of rolePicker.querySelectorAll('[data-role]')) {
-    button.setAttribute('aria-pressed', button.dataset.role === role ? 'true' : 'false');
-  }
+  byId('avatar').textContent = name.split(' ').map((word) => word[0]).join('').slice(0, 3);
+  byId('account-detail').textContent = `@${username}${studentCode ? ` · ${studentCode}` : ''}`;
+  rolePicker.querySelector('summary').setAttribute('aria-label', `${name}, ${roleLabels[role]}. Mở menu tài khoản`);
+  byId('nav-accounts').hidden = role !== 'admin';
   renderMetrics();
   renderEquipment();
   renderLoans();
   renderNotifications();
   byId('load-status').hidden = true;
   showPage();
+  if (role === 'admin') loadAccounts();
 }
 
 async function refresh() {
@@ -491,7 +529,7 @@ async function refresh() {
 
 function syncBusyButtons() {
   const controls = document.querySelectorAll(
-    '[data-role], [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-close-dialog], #new-loan, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
+    '#logout-btn, [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-close-dialog], #new-loan, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
   );
   for (const button of controls) button.disabled = busy;
   if (dashboard) {
@@ -509,7 +547,7 @@ async function perform(work, onError = (error) => notify(error.message, true)) {
   try {
     await work();
   } catch (error) {
-    onError(error);
+    if (!(error instanceof SessionExpiredError)) onError(error);
   } finally {
     busy = false;
     syncBusyButtons();
@@ -843,22 +881,136 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 });
 
 rolePicker.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-role]');
+  const button = event.target.closest('#logout-btn');
   if (!button) return;
   rolePicker.open = false;
-  rolePicker.querySelector('summary').focus();
-
-  const role = button.dataset.role;
-  if (role === currentRole) return;
   perform(async () => {
-    const nextDashboard = await api('/dashboard', { role });
-    currentRole = role;
-    loanFilter = 'all';
-    byId('loan-search').value = '';
-    localStorage.setItem('equipment-demo-role', role);
-    dashboard = nextDashboard;
-    renderDashboard();
-    notify(`Đang xem với vai trò ${roleLabels[role].toLowerCase()}.`);
+    await api('/auth/logout', { method: 'POST' });
+    showLogin();
+    notify('Bạn đã đăng xuất.');
+  });
+});
+
+byId('login-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const error = byId('login-error');
+  error.hidden = true;
+  const submit = event.target.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  (async () => {
+    try {
+      await api('/auth/login', {
+        method: 'POST',
+        payload: { username: byId('login-username').value, password: byId('login-password').value },
+      });
+      byId('login-password').value = '';
+      location.hash = '';
+      await refresh();
+      notify(`Xin chào ${dashboard.user.name}.`);
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+      byId('login-password').select();
+    } finally {
+      submit.disabled = false;
+    }
+  })();
+});
+
+// ---- Quản lý tài khoản (quản trị viên) ----
+let accountSearchTimer;
+async function loadAccounts() {
+  try {
+    const list = await api(`/accounts?q=${encodeURIComponent(byId('account-search').value)}`);
+    renderAccounts(list);
+  } catch (error) {
+    if (!(error instanceof SessionExpiredError)) notify(error.message, true);
+  }
+}
+
+function renderAccounts(list) {
+  const meId = dashboard?.user.id;
+  byId('account-count').textContent = `${list.length} tài khoản`;
+  byId('accounts-list').innerHTML = list.map((acc) => {
+    const locked = acc.status === 'locked';
+    const self = acc.id === meId;
+    const roleOptions = Object.entries(roleLabels)
+      .map(([key, label]) => `<option value="${key}" ${key === acc.role ? 'selected' : ''}>${label}</option>`).join('');
+    return `<article class="list-item account-row ${locked ? 'locked' : ''}">
+      <span class="item-icon ${locked ? 'attention' : ''}" data-icon>${icon(acc.role === 'student' ? 'user' : 'shield')}</span>
+      <div class="item-content">
+        <div class="item-title">
+          <h2>${escapeHTML(acc.name)}</h2>
+          <span class="badge ${locked ? 'attention' : 'good'}"><span class="badge-dot"></span>${locked ? 'Đã khóa' : 'Hoạt động'}</span>
+          ${self ? '<span class="badge soft">Bạn</span>' : ''}
+        </div>
+        <p class="dates"><span>@${escapeHTML(acc.username)}</span>${acc.studentCode ? `<span>MSSV ${escapeHTML(acc.studentCode)}</span>` : ''}<span>${roleLabels[acc.role]}</span></p>
+      </div>
+      <div class="list-actions">
+        <select class="account-role" data-account-role="${escapeHTML(acc.id)}" aria-label="Vai trò của ${escapeHTML(acc.name)}" ${self ? 'disabled' : ''}>${roleOptions}</select>
+        ${self ? '' : `<button type="button" class="button small secondary" data-account-${locked ? 'unlock' : 'lock'}="${escapeHTML(acc.id)}">${locked ? 'Mở khóa' : 'Khóa'}</button>`}
+      </div>
+    </article>`;
+  }).join('') || empty('Không tìm thấy tài khoản phù hợp.');
+}
+
+byId('account-search').addEventListener('input', () => {
+  clearTimeout(accountSearchTimer);
+  accountSearchTimer = setTimeout(loadAccounts, 250);
+});
+
+byId('accounts-list').addEventListener('click', (event) => {
+  const lockBtn = event.target.closest('[data-account-lock]');
+  const unlockBtn = event.target.closest('[data-account-unlock]');
+  const target = lockBtn ?? unlockBtn;
+  if (!target) return;
+  const id = lockBtn ? lockBtn.dataset.accountLock : unlockBtn.dataset.accountUnlock;
+  if (lockBtn && !confirm('Khóa tài khoản này? Mọi phiên đang mở của tài khoản sẽ mất quyền truy cập.')) return;
+  perform(async () => {
+    const acc = await api(`/accounts/${encodeURIComponent(id)}/${lockBtn ? 'lock' : 'unlock'}`, { method: 'POST' });
+    notify(lockBtn ? `Đã khóa tài khoản ${acc.name}.` : `Đã mở khóa tài khoản ${acc.name}.`);
+    await loadAccounts();
+  });
+});
+
+byId('accounts-list').addEventListener('change', (event) => {
+  const select = event.target.closest('[data-account-role]');
+  if (!select) return;
+  perform(async () => {
+    const acc = await api(`/accounts/${encodeURIComponent(select.dataset.accountRole)}/role`, {
+      method: 'POST', payload: { role: select.value },
+    });
+    notify(`Đã đổi vai trò của ${acc.name} thành ${roleLabels[acc.role].toLowerCase()}.`);
+  }, (error) => notify(error.message, true)).finally(loadAccounts);
+});
+
+byId('account-new-role').addEventListener('change', () => {
+  byId('account-new-code-field').hidden = byId('account-new-role').value !== 'student';
+});
+
+byId('account-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const error = byId('account-form-error');
+  error.hidden = true;
+  const form = event.target;
+  perform(async () => {
+    const acc = await api('/accounts', {
+      method: 'POST',
+      payload: {
+        username: byId('account-new-username').value,
+        name: byId('account-new-name').value,
+        role: byId('account-new-role').value,
+        studentCode: byId('account-new-role').value === 'student' ? byId('account-new-code').value : null,
+        password: byId('account-new-password').value,
+      },
+    });
+    form.reset();
+    byId('account-new-code-field').hidden = false;
+    notify(`Đã tạo tài khoản ${acc.username}.`);
+    await loadAccounts();
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
   });
 });
 

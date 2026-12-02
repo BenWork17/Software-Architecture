@@ -10,8 +10,9 @@ Kho Thiết Bị hỗ trợ sinh viên tra cứu thiết bị còn sẵn, gửi 
 | --- | --- |
 | Sinh viên | Xem danh mục, lọc thiết bị, gửi yêu cầu, xem hoặc hủy phiếu đang chờ, đọc thông báo của mình |
 | Nhân viên | Xem và lọc mọi phiếu, duyệt hoặc từ chối, hủy phiếu đã duyệt chưa bàn giao, xác nhận bàn giao và nhận trả, kiểm tra quá hạn |
+| Quản trị viên | Xem tất cả phiếu và danh sách bảo trì, tạo và tìm tài khoản, khóa hoặc mở khóa, đổi vai trò |
 
-Bản đồ án dùng tài khoản mẫu và nút chuyển vai trò để trình diễn. Đăng nhập thật, quản trị danh mục và gửi email nằm ngoài phạm vi hiện tại.
+Người dùng đăng nhập bằng tài khoản được lưu trong MongoDB. Hệ thống tạo sẵn tài khoản mẫu để trình diễn.
 
 ## 3. Quy trình và quy tắc
 
@@ -56,29 +57,29 @@ flowchart LR
 | Strategy | Chính sách hạn trả là hàm có thể thay thế theo nhóm thiết bị. Dịch vụ gọi chính sách tại thời điểm bàn giao. |
 | Observer | Dịch vụ phát sự kiện duyệt, từ chối, bàn giao, trả, hủy phiếu đã duyệt và quá hạn. Observer ghi thông báo trong cùng giao dịch với thao tác nghiệp vụ. |
 
-Controller xác định tài khoản mẫu và ánh xạ HTTP. Dịch vụ kiểm tra quyền, chuyển trạng thái và tính hạn trả. Repository thực hiện giao dịch trên phiếu, dòng phiếu, thiết bị vật lý, phân bổ, lịch sử và thông báo. Chỉ mục duy nhất trên phân bổ đang hoạt động ngăn cùng một mã thuộc hai phiếu. Dữ liệu từ bộ khung được nâng cấp khi khởi động.
+Controller xác thực phiên, kiểm tra vai trò và ánh xạ HTTP. Dịch vụ kiểm tra quyền, chuyển trạng thái và tính hạn trả. Repository thực hiện giao dịch trên phiếu, dòng phiếu, thiết bị vật lý, phân bổ, lịch sử và thông báo. Chỉ mục duy nhất trên phân bổ đang hoạt động ngăn cùng một mã thuộc hai phiếu. Dữ liệu từ bộ khung được nâng cấp khi khởi động.
 
 ## 5. API
 
 | Phương thức và đường dẫn | Kết quả |
 | --- | --- |
-| `GET /api/dashboard` | Tài khoản mẫu hiện tại, danh mục, phiếu theo vai trò và thông báo của tài khoản |
+| `GET /api/dashboard` | Tài khoản đang đăng nhập, danh mục, phiếu theo vai trò và thông báo của tài khoản |
 | `POST /api/loans` | Sinh viên gửi `{ items: [{ equipmentId, quantity }], purpose }`. API vẫn nhận `{ equipmentId, purpose }` cho phiếu một thiết bị. |
 | `GET /api/loans/:id` | Chi tiết gồm `lines` yêu cầu, `items[].unitCode` được cấp, `actions` theo vai trò và `history`. |
 | `POST /api/loans/:id/actions` | Nhận `{ action, note }`. Hỗ trợ `approve`, `reject`, `handover`, `return` và `cancel`. `reject` yêu cầu `note`. |
 | `POST /api/loans/:id/handover`, `POST /api/loans/:id/returns` | Bàn giao hoặc nhận trả từng chiếc với kết quả kiểm tra. |
 | `POST /api/loans/:id/extensions`, `POST /api/loans/:id/extensions/:extensionId/review` | Gửi và xử lý yêu cầu gia hạn. |
-| `GET /api/maintenance` | Thủ kho xem danh sách thiết bị chờ bảo trì. |
+| `GET /api/maintenance` | Thủ kho và quản trị viên xem danh sách thiết bị chờ bảo trì. |
 | `POST /api/loans/overdue-check` | Nhân viên tạo thông báo cho các phiếu đã quá hạn |
 | `POST /api/notifications/read` | Đánh dấu đã đọc thông báo của tài khoản |
 
-Giao diện gửi `X-Demo-Role` với giá trị `student` hoặc `staff`. API mặc định truy cập vai trò sinh viên.
+API dùng cookie phiên `kho_session` được cấp khi đăng nhập. [Đặc tả tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md)
 
 Luồng bàn giao và nhận trả dùng `LoanService.handoverLoan(user, id, payload)` và `LoanService.returnLoanItems(user, id, payload)`. Dịch vụ kiểm tra State, lưu lịch sử và phát thông báo trong cùng giao dịch. Mảng `items` cung cấp mã thiết bị đã phân bổ và tiến độ nhận trả từng chiếc. [Đặc tả bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md)
 
 ## 6. Giao diện
 
-- Tên ứng dụng là Kho Thiết Bị. Ba mục chính gồm Tổng quan, Phiếu mượn và Thông báo, qua thanh điều hướng nổi và menu thu gọn dưới 800 px.
+- Tên ứng dụng là Kho Thiết Bị. Các mục Tổng quan, Phiếu mượn và Thông báo hiện trên thanh điều hướng nổi và menu thu gọn dưới 800 px. Quản trị viên có thêm mục Tài khoản.
 - Nền giấy kem `#FFFCED`, chữ nâu `#4B2D15`, nút nâu đất `#522B12`, trạng thái khả dụng xanh rêu `#325825`. Tiêu đề dùng Libre Baskerville và nội dung dùng Manrope.
 - Tổng quan hiển thị số liệu theo vai trò và danh mục thiết bị. Người dùng tìm theo tên hoặc mã, lọc theo nhóm và mở phiếu yêu cầu trên từng thẻ.
 - Sinh viên tạo phiếu nhiều dòng từ danh mục hoặc màn hình Phiếu mượn. Nhân viên lọc theo trạng thái, tìm theo người mượn, mã loại hoặc mã thiết bị vật lý. Chi tiết phiếu hiển thị từng dòng, các mã đã phân bổ, hạn trả và lịch sử xử lý.
