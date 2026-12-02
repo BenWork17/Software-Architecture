@@ -11,7 +11,7 @@ Kho Thiết Bị hỗ trợ sinh viên tra cứu thiết bị còn sẵn, gửi 
 | Sinh viên | Xem danh mục, lọc thiết bị, gửi yêu cầu, xem hoặc hủy phiếu đang chờ, đọc thông báo của mình |
 | Nhân viên | Xem và lọc mọi phiếu, duyệt hoặc từ chối, hủy phiếu đã duyệt chưa bàn giao, xác nhận bàn giao và nhận trả, kiểm tra quá hạn |
 
-Bản đồ án dùng tài khoản mẫu và nút chuyển vai trò để trình diễn. Đăng nhập thật, quản trị danh mục, trả từng phần và gửi email nằm ngoài phạm vi bộ khung.
+Bản đồ án dùng tài khoản mẫu và nút chuyển vai trò để trình diễn. Đăng nhập thật, quản trị danh mục và gửi email nằm ngoài phạm vi hiện tại.
 
 ## 3. Quy trình và quy tắc
 
@@ -23,12 +23,13 @@ stateDiagram-v2
     Pending --> Cancelled: Người mượn hủy
     Approved --> Cancelled: Nhân viên hủy và giải phóng mã đã giữ
     Approved --> Borrowed: Bàn giao và tính hạn trả
-    Borrowed --> Returned: Nhận trả và giải phóng thiết bị
+    Borrowed --> Borrowed: Nhận trả một phần hoặc gia hạn
+    Borrowed --> Returned: Nhận trả chiếc cuối
 ```
 
 - Một phiếu có nhiều dòng. Mỗi dòng chọn một loại thiết bị và số lượng nguyên dương. Mỗi thiết bị vật lý có mã duy nhất, ví dụ `TB-001-001`.
 - Phiếu chờ duyệt chưa giữ chỗ. Khi duyệt, hệ thống phân bổ mã thiết bị cho toàn bộ dòng trong cùng giao dịch SQLite. Nếu một dòng thiếu thiết bị, API trả lỗi kèm tên, mã loại, số lượng cần và số lượng còn. Giao dịch hoàn tác toàn bộ phiếu.
-- Bàn giao giữ nguyên các mã đã cấp. Hủy phiếu đã duyệt hoặc xác nhận nhận trả sẽ giải phóng các mã đó. Mã đã cấp vẫn hiển thị trong chi tiết phiếu.
+- Bàn giao giữ nguyên các mã đã cấp. Hủy phiếu đã duyệt giải phóng toàn bộ mã giữ chỗ. Khi nhận trả, từng chiếc đủ phụ kiện và hoạt động tốt trở về kho, chiếc hỏng hoặc thiếu phụ kiện chuyển sang bảo trì. Mã đã cấp vẫn hiển thị trong chi tiết phiếu.
 - Hạn trả tính từ lúc bàn giao. Hạn ghi hình và âm thanh là 3 ngày. Hạn phụ kiện và lưu trữ là 7 ngày. Nếu phiếu có nhiều nhóm, dùng hạn ngắn nhất.
 - Nhân viên phải nhập lý do khi từ chối. Mỗi thao tác thành công lưu người thực hiện, thời điểm, trạng thái trước và sau, cùng ghi chú nếu có.
 - Phiếu đang mượn được đánh dấu quá hạn khi đã qua hạn trả. Nhân viên bấm kiểm tra quá hạn để tạo thông báo một lần cho mỗi phiếu. Giao diện hiển thị thời gian theo múi giờ Việt Nam.
@@ -63,14 +64,17 @@ Controller xác định tài khoản mẫu và ánh xạ HTTP. Dịch vụ kiể
 | --- | --- |
 | `GET /api/dashboard` | Tài khoản mẫu hiện tại, danh mục, phiếu theo vai trò và thông báo của tài khoản |
 | `POST /api/loans` | Sinh viên gửi `{ items: [{ equipmentId, quantity }], purpose }`. API vẫn nhận `{ equipmentId, purpose }` cho phiếu một thiết bị. |
-| `GET /api/loans/:id` | Chi tiết phiếu gồm `items[].unitCodes`, `actions` theo vai trò hiện tại và `history`. |
+| `GET /api/loans/:id` | Chi tiết gồm `lines` yêu cầu, `items[].unitCode` được cấp, `actions` theo vai trò và `history`. |
 | `POST /api/loans/:id/actions` | Nhận `{ action, note }`. Hỗ trợ `approve`, `reject`, `handover`, `return` và `cancel`. `reject` yêu cầu `note`. |
+| `POST /api/loans/:id/handover`, `POST /api/loans/:id/returns` | Bàn giao hoặc nhận trả từng chiếc với kết quả kiểm tra. |
+| `POST /api/loans/:id/extensions`, `POST /api/loans/:id/extensions/:extensionId/review` | Gửi và xử lý yêu cầu gia hạn. |
+| `GET /api/maintenance` | Thủ kho xem danh sách thiết bị chờ bảo trì. |
 | `POST /api/loans/overdue-check` | Nhân viên tạo thông báo cho các phiếu đã quá hạn |
 | `POST /api/notifications/read` | Đánh dấu đã đọc thông báo của tài khoản |
 
 Giao diện gửi `X-Demo-Role` với giá trị `student` hoặc `staff`. API mặc định truy cập vai trò sinh viên.
 
-Luồng bàn giao và nhận trả gọi `LoanService.changeLoan(user, id, action, note)` với `handover` hoặc `return`. Dịch vụ kiểm tra State, lưu lịch sử và phát thông báo trong cùng giao dịch. Mảng `items` cung cấp các mã thiết bị đã phân bổ cho màn hình bàn giao và nhận trả.
+Luồng bàn giao và nhận trả dùng `LoanService.handoverLoan(user, id, payload)` và `LoanService.returnLoanItems(user, id, payload)`. Dịch vụ kiểm tra State, lưu lịch sử và phát thông báo trong cùng giao dịch. Mảng `items` cung cấp mã thiết bị đã phân bổ và tiến độ nhận trả từng chiếc. [Đặc tả bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md)
 
 ## 6. Giao diện
 

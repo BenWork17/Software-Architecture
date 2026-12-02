@@ -24,10 +24,10 @@ async function readObject(request) {
 
   for await (const chunk of request) {
     size += chunk.length;
-    if (size <= 8192) chunks.push(chunk);
+    if (size <= 32768) chunks.push(chunk);
   }
 
-  if (size > 8192) throw new AppError(413, 'Dữ liệu gửi lên vượt quá giới hạn.');
+  if (size > 32768) throw new AppError(413, 'Dữ liệu gửi lên vượt quá giới hạn.');
 
   try {
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -52,6 +52,9 @@ export function createHttpHandler(service) {
         if (method === 'GET' && pathname === '/api/dashboard') {
           return json(response, 200, service.dashboard(user));
         }
+        if (method === 'GET' && pathname === '/api/maintenance') {
+          return json(response, 200, service.listMaintenance(user));
+        }
         if (method === 'POST' && pathname === '/api/loans') {
           return json(response, 201, service.requestLoan(user, await readObject(request)));
         }
@@ -61,14 +64,45 @@ export function createHttpHandler(service) {
         if (method === 'POST' && pathname === '/api/notifications/read') {
           return json(response, 200, service.markAllRead(user));
         }
+
         const detailPath = /^\/api\/loans\/(\d+)$/.exec(pathname);
         if (method === 'GET' && detailPath) {
           return json(response, 200, service.getLoan(user, Number(detailPath[1])));
         }
+
         const actionPath = /^\/api\/loans\/(\d+)\/actions$/.exec(pathname);
         if (method === 'POST' && actionPath) {
-          const { action, note } = await readObject(request);
-          return json(response, 200, service.changeLoan(user, Number(actionPath[1]), action, note));
+          const { action, ...rest } = await readObject(request);
+          return json(response, 200, service.changeLoan(user, Number(actionPath[1]), action, rest));
+        }
+
+        const handoverPath = /^\/api\/loans\/(\d+)\/handover$/.exec(pathname);
+        if (method === 'POST' && handoverPath) {
+          return json(response, 200, service.handoverLoan(user, Number(handoverPath[1]), await readObject(request)));
+        }
+
+        const returnPath = /^\/api\/loans\/(\d+)\/returns$/.exec(pathname);
+        if (method === 'POST' && returnPath) {
+          return json(response, 200, service.returnLoanItems(user, Number(returnPath[1]), await readObject(request)));
+        }
+
+        const extensionPath = /^\/api\/loans\/(\d+)\/extensions$/.exec(pathname);
+        if (method === 'POST' && extensionPath) {
+          return json(response, 201, service.requestExtension(user, Number(extensionPath[1]), await readObject(request)));
+        }
+
+        const extensionReviewPath = /^\/api\/loans\/(\d+)\/extensions\/(\d+)\/review$/.exec(pathname);
+        if (method === 'POST' && extensionReviewPath) {
+          return json(
+            response,
+            200,
+            service.reviewExtension(
+              user,
+              Number(extensionReviewPath[1]),
+              Number(extensionReviewPath[2]),
+              await readObject(request)
+            )
+          );
         }
 
         throw new AppError(404, 'Không tìm thấy đường dẫn API.');

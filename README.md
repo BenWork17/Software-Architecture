@@ -1,6 +1,6 @@
 # Kho Thiết Bị
 
-Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả](SPEC.md) để đọc quy tắc nghiệp vụ, sơ đồ phân lớp, sơ đồ trạng thái và hợp đồng API.
+Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md) và [tài liệu phân hệ bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md) để đọc quy tắc nghiệp vụ, lược đồ dữ liệu và hợp đồng API.
 
 ## Chạy trên máy
 
@@ -17,7 +17,7 @@ Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước k
 ## Demo trên giao diện
 
 1. Ở vai trò **Sinh viên**, mở **Phiếu mượn → Tạo phiếu mượn** hoặc bấm **Yêu cầu mượn** trên một thẻ thiết bị. Thêm các dòng cần mượn, chọn số lượng và gửi phiếu.
-2. Mở mục tài khoản ở góc phải và chọn **Nhân viên**.
+2. Mở mục tài khoản ở góc phải và chọn **Thủ kho**.
 3. Mở **Phiếu mượn** và tìm theo người mượn hoặc mã thiết bị. Duyệt phiếu, mở **Chi tiết** để xem các mã đã giữ, sau đó bàn giao và xác nhận nhận trả.
 4. Bấm **Kiểm tra quá hạn** để xử lý phiếu quá hạn đã có trong dữ liệu mẫu.
 5. Chuyển về **Sinh viên**, mở **Thông báo** và đánh dấu đã đọc.
@@ -34,7 +34,9 @@ Chạy `npm.cmd test` để kiểm tra duyệt đồng thời, hoàn tác phiế
 | `src/presentation/` | Định tuyến HTTP, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
 | `src/application/` | Điều phối nghiệp vụ mượn và trả |
 | `src/domain/` | State, Strategy và Observer |
-| `src/data/` | Lược đồ, dữ liệu mẫu, truy vấn và giao dịch SQLite |
+| `src/data/` | Lược đồ, migration, dữ liệu mẫu, truy vấn và giao dịch SQLite |
+| `docs/` | Tài liệu kỹ thuật từng phân hệ |
+| `test/` | Kiểm thử đơn vị và tích hợp HTTP bằng `node:test` |
 
 ## Ảnh minh họa
 

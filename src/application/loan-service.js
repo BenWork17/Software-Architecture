@@ -1,27 +1,24 @@
-import { AppError, availableLoanActions, calculateDueDate, nextLoanStatus } from '../domain/loans.js';
+import {
+  AppError,
+  availableLoanActions,
+  calculateDueDate,
+  loanCategories,
+  nextLoanStatus,
+  normalizeLoanRequestInput,
+  summarizeLoan,
+  validateExtensionRequest,
+  validateExtensionReview,
+  validateHandoverInput,
+  validateReturnInput,
+} from '../domain/loans.js';
 
-function readItems(input) {
-  const items = input.items === undefined ? [{ equipmentId: input.equipmentId, quantity: 1 }] : input.items;
-  if (!Array.isArray(items) || items.length === 0) throw new AppError(400, 'Chọn ít nhất một loại thiết bị.');
-
-  const seen = new Set();
-  return items.map((item) => {
-    const equipmentId = typeof item?.equipmentId === 'string' ? item.equipmentId.trim() : '';
-    const quantity = item?.quantity;
-    if (!equipmentId || !Number.isSafeInteger(quantity) || quantity < 1) {
-      throw new AppError(400, 'Mỗi dòng cần có mã thiết bị và số lượng nguyên lớn hơn 0.');
-    }
-    if (seen.has(equipmentId)) throw new AppError(400, 'Mỗi loại thiết bị chỉ xuất hiện một lần trên phiếu.');
-    seen.add(equipmentId);
-    return { equipmentId, quantity };
-  });
+function assertPositiveId(id, notFoundMessage) {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    throw new AppError(404, notFoundMessage);
+  }
 }
 
-function insufficientStock(item, available) {
-  return new AppError(409, `${item.equipmentName} (${item.equipmentId}): cần ${item.quantity}, còn ${available}.`);
-}
-
-function readNote(action, note) {
+function readActionNote(action, note) {
   if (note != null && (typeof note !== 'string' || note.trim().length > 240)) {
     throw new AppError(400, 'Ghi chú tối đa 240 ký tự.');
   }
@@ -41,55 +38,16 @@ export class LoanService {
     this.#clock = clock;
   }
 
-  getDemoUser(role) {
-    return this.#repository.getDemoUser(role);
-  }
-
-  dashboard(user) {
+  #enrichLoan(loan, user) {
     return {
-      user,
-      equipment: this.#repository.listEquipment(),
-      loans: this.#repository.listLoans(user).map((loan) => this.#withActions(loan, user)),
-      notifications: this.#repository.listNotifications(user.id),
+      ...loan,
+      summary: summarizeLoan(loan, this.#clock()),
+      actions: availableLoanActions(loan, user),
     };
   }
 
-  requestLoan(user, input) {
-    if (user.role !== 'student') throw new AppError(403, 'Chỉ sinh viên có thể gửi yêu cầu mượn.');
-    const { purpose } = input;
-
-    if (typeof purpose !== 'string' || !purpose.trim() || purpose.trim().length > 240) {
-      throw new AppError(400, 'Nhập mục đích mượn từ 1 đến 240 ký tự.');
-    }
-    const items = readItems(input);
-
-    return this.#repository.transaction(() => {
-      for (const item of items) {
-        const equipment = this.#repository.findEquipment(item.equipmentId);
-        if (!equipment) throw new AppError(404, `Không tìm thấy thiết bị ${item.equipmentId}.`);
-        if (equipment.available < item.quantity) {
-          throw insufficientStock({ ...item, equipmentName: equipment.name }, equipment.available);
-        }
-      }
-
-      const occurredAt = this.#clock().toISOString();
-      const id = this.#repository.addLoan({ items, borrowerId: user.id, purpose: purpose.trim(), createdAt: occurredAt });
-      this.#repository.addLoanHistory({
-        id, actorId: user.id, action: 'request', toStatus: 'pending', occurredAt,
-      });
-      return this.#withActions(this.#repository.findLoan(id), user);
-    });
-  }
-
-  #withActions(loan, user) {
-    return { ...loan, actions: availableLoanActions(loan, user) };
-  }
-
   #visibleLoan(user, id) {
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
-      throw new AppError(404, 'Không tìm thấy phiếu mượn.');
-    }
-
+    assertPositiveId(id, 'Không tìm thấy phiếu mượn.');
     const loan = this.#repository.findLoan(id);
     if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
       throw new AppError(404, 'Không tìm thấy phiếu mượn.');
@@ -99,40 +57,250 @@ export class LoanService {
 
   getLoan(user, id) {
     const loan = this.#visibleLoan(user, id);
-    return { ...this.#withActions(loan, user), history: this.#repository.listLoanHistory(id) };
+    return { ...this.#enrichLoan(loan, user), history: this.#repository.listLoanHistory(id) };
   }
 
-  changeLoan(user, id, action, note) {
+  getDemoUser(role) {
+    return this.#repository.getDemoUser(role);
+  }
+
+  dashboard(user) {
+    return {
+      user,
+      equipment: this.#repository.listEquipment(),
+      loans: this.#repository.listLoans(user).map((loan) => this.#enrichLoan(loan, user)),
+      notifications: this.#repository.listNotifications(user.id),
+      maintenance: user.role === 'staff' ? this.#repository.listMaintenanceRecords() : [],
+    };
+  }
+
+  listMaintenance(user) {
+    if (user.role !== 'staff') {
+      throw new AppError(403, 'Chỉ thủ kho có quyền xem danh sách thiết bị chờ bảo trì.');
+    }
+    return this.#repository.listMaintenanceRecords();
+  }
+
+  requestLoan(user, input) {
+    if (user.role !== 'student') {
+      throw new AppError(403, 'Chỉ sinh viên có thể gửi yêu cầu mượn.');
+    }
+
+    const { purpose, lines } = normalizeLoanRequestInput(input);
+
+    return this.#repository.transaction(() => {
+      for (const line of lines) {
+        const equipment = this.#repository.findEquipment(line.equipmentId);
+        if (!equipment) throw new AppError(404, `Không tìm thấy thiết bị ${line.equipmentId}.`);
+        if (equipment.available < line.quantity) {
+          throw new AppError(
+            409,
+            equipment.available < 1
+              ? `Thiết bị ${equipment.name} hiện đã hết.`
+              : `Thiết bị ${equipment.name} chỉ còn ${equipment.available} chiếc khả dụng.`
+          );
+        }
+      }
+
+      const occurredAt = this.#clock().toISOString();
+      const created = this.#repository.addLoan({
+        borrowerId: user.id,
+        purpose,
+        lines,
+        createdAt: occurredAt,
+      });
+      this.#repository.addLoanHistory({
+        id: created.id, actorId: user.id, action: 'request', toStatus: 'pending', occurredAt,
+      });
+      return this.#enrichLoan(created, user);
+    });
+  }
+
+  changeLoan(user, id, action, payload = {}) {
+    if (action === 'handover') return this.handoverLoan(user, id, payload);
+    if (action === 'return') return this.returnLoanItems(user, id, payload);
+
     return this.#repository.transaction(() => {
       const loan = this.#visibleLoan(user, id);
       const status = nextLoanStatus(loan, action, user);
-      const description = readNote(action, note);
+      const note = readActionNote(action, payload.note);
       const now = this.#clock();
       const occurredAt = now.toISOString();
 
       if (action === 'approve') {
-        for (const item of loan.items) {
-          const codes = this.#repository.availableUnitCodes(item.equipmentId, item.quantity);
-          if (codes.length < item.quantity) throw insufficientStock(item, codes.length);
-          this.#repository.allocateUnits(id, item.equipmentId, codes);
+        const lines = loan.lines.length
+          ? loan.lines
+          : [{ equipmentId: loan.equipmentId, equipmentName: loan.equipmentName, quantity: 1 }];
+        const allocations = [];
+
+        for (const line of lines) {
+          const availableUnits = this.#repository.findAvailableUnits(line.equipmentId, line.quantity);
+          if (availableUnits.length < line.quantity) {
+            throw new AppError(
+              409,
+              `Thiết bị ${line.equipmentName} (${line.equipmentId}) không đủ tồn khả dụng (cần ${line.quantity}, hiện còn ${availableUnits.length}).`
+            );
+          }
+          for (const unit of availableUnits) {
+            allocations.push({ equipmentId: line.equipmentId, unitId: unit.id });
+          }
         }
-      }
-      if (action === 'return' || (action === 'cancel' && loan.status === 'approved')) {
-        this.#repository.releaseUnits(id, occurredAt);
+
+        this.#repository.reserveLoanUnits(id, allocations, occurredAt);
       }
 
-      const dueAt = action === 'handover'
-        ? loan.items.map(({ category }) => calculateDueDate(category, now)).sort()[0]
-        : loan.dueAt;
-      this.#repository.updateLoan(id, status, occurredAt, dueAt);
+      if (action === 'cancel' && loan.status === 'approved') this.#repository.releaseReservedUnits(id, occurredAt);
+      this.#repository.updateLoan(id, status, occurredAt, loan.dueAt);
       this.#repository.addLoanHistory({
-        id, actorId: user.id, action, fromStatus: loan.status, toStatus: status, note: description, occurredAt,
+        id, actorId: user.id, action, fromStatus: loan.status, toStatus: status, note, occurredAt,
       });
       const changedLoan = this.#repository.findLoan(id);
       if (action !== 'cancel' || loan.status === 'approved') {
         this.#events.publish({ type: status, loan: changedLoan, occurredAt });
       }
-      return this.#withActions(changedLoan, user);
+      return this.#enrichLoan(changedLoan, user);
+    });
+  }
+
+  handoverLoan(user, id, payload = {}) {
+    assertPositiveId(id, 'Không tìm thấy phiếu mượn.');
+
+    return this.#repository.transaction(() => {
+      const loan = this.#repository.findLoan(id);
+      if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
+        throw new AppError(404, 'Không tìm thấy phiếu mượn.');
+      }
+
+      nextLoanStatus(loan, 'handover', user);
+      const inspections = validateHandoverInput(loan, payload);
+
+      const now = this.#clock();
+      const occurredAt = now.toISOString();
+      const dueAt = calculateDueDate(loanCategories(loan), now);
+
+      this.#repository.recordHandover(id, inspections, user.id, dueAt, occurredAt);
+      this.#repository.addLoanHistory({
+        id, actorId: user.id, action: 'handover', fromStatus: loan.status, toStatus: 'borrowed',
+        note: readActionNote('handover', payload.note), occurredAt,
+      });
+      const changedLoan = this.#repository.findLoan(id);
+      this.#events.publish({ type: 'borrowed', loan: changedLoan, occurredAt });
+      return this.#enrichLoan(changedLoan, user);
+    });
+  }
+
+  returnLoanItems(user, id, payload = {}) {
+    assertPositiveId(id, 'Không tìm thấy phiếu mượn.');
+
+    return this.#repository.transaction(() => {
+      const loan = this.#repository.findLoan(id);
+      if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
+        throw new AppError(404, 'Không tìm thấy phiếu mượn.');
+      }
+
+      nextLoanStatus(loan, 'return', user);
+      const entries = validateReturnInput(loan, payload);
+
+      const occurredAt = this.#clock().toISOString();
+      const { remaining } = this.#repository.recordItemReturns(id, entries, user.id, occurredAt);
+      const changedLoan = this.#repository.findLoan(id);
+      this.#repository.addLoanHistory({
+        id, actorId: user.id, action: remaining === 0 ? 'return' : 'partial_return', fromStatus: loan.status,
+        toStatus: changedLoan.status, note: readActionNote('return', payload.note), occurredAt,
+      });
+
+      this.#events.publish({
+        type: remaining === 0 ? 'returned' : 'item_returned',
+        loan: changedLoan,
+        returnedItems: entries,
+        occurredAt,
+      });
+      return this.#enrichLoan(changedLoan, user);
+    });
+  }
+
+  requestExtension(user, loanId, input = {}) {
+    assertPositiveId(loanId, 'Không tìm thấy phiếu mượn.');
+
+    return this.#repository.transaction(() => {
+      const loan = this.#repository.findLoan(loanId);
+      if (!loan || (user.role === 'student' && loan.borrowerId !== user.id)) {
+        throw new AppError(404, 'Không tìm thấy phiếu mượn.');
+      }
+
+      const now = this.#clock();
+      const occurredAt = now.toISOString();
+      const validated = validateExtensionRequest(loan, input?.reason, user, now);
+
+      const extension = this.#repository.addExtensionRequest({
+        loanId,
+        requestedBy: user.id,
+        reason: validated.reason,
+        extraDays: validated.extraDays,
+        previousDueAt: validated.previousDueAt,
+        proposedDueAt: validated.proposedDueAt,
+        createdAt: occurredAt,
+      });
+
+      const changedLoan = this.#repository.findLoan(loanId);
+      this.#repository.addLoanHistory({
+        id: loanId, actorId: user.id, action: 'extension_request', fromStatus: loan.status,
+        toStatus: changedLoan.status, note: validated.reason, occurredAt,
+      });
+      this.#events.publish({
+        type: 'extension_requested',
+        loan: changedLoan,
+        extension,
+        occurredAt,
+      });
+      return this.#enrichLoan(changedLoan, user);
+    });
+  }
+
+  reviewExtension(user, loanId, extensionId, input = {}) {
+    assertPositiveId(loanId, 'Không tìm thấy phiếu mượn.');
+    assertPositiveId(extensionId, 'Không tìm thấy yêu cầu gia hạn.');
+
+    if (user.role !== 'staff') {
+      throw new AppError(403, 'Chỉ thủ kho có quyền duyệt hoặc từ chối yêu cầu gia hạn.');
+    }
+
+    return this.#repository.transaction(() => {
+      const loan = this.#repository.findLoan(loanId);
+      if (!loan) throw new AppError(404, 'Không tìm thấy phiếu mượn.');
+
+      const extension = this.#repository.findExtension(loanId, extensionId);
+      const { status, reviewNote } = validateExtensionReview(
+        loan,
+        extension,
+        input?.decision,
+        input?.reviewNote,
+        user
+      );
+
+      const occurredAt = this.#clock().toISOString();
+      const updatedExtension = this.#repository.reviewExtension({
+        loanId,
+        extensionId,
+        status,
+        reviewedBy: user.id,
+        reviewNote,
+        reviewedAt: occurredAt,
+        newDueAt: extension.proposedDueAt,
+      });
+
+      const changedLoan = this.#repository.findLoan(loanId);
+      this.#repository.addLoanHistory({
+        id: loanId, actorId: user.id, action: status === 'approved' ? 'extension_approve' : 'extension_reject',
+        fromStatus: loan.status, toStatus: changedLoan.status, note: reviewNote || null, occurredAt,
+      });
+      this.#events.publish({
+        type: status === 'approved' ? 'extension_approved' : 'extension_rejected',
+        loan: changedLoan,
+        extension: updatedExtension,
+        occurredAt,
+      });
+      return this.#enrichLoan(changedLoan, user);
     });
   }
 

@@ -61,12 +61,13 @@ test('Hai lượt duyệt đồng thời tranh chiếc cuối và cả phiếu t
   const second = await db.start();
 
   assert.equal((await action(first, 2, 'return')).status, 200);
+  const cameraStock = await stock(first, 'TB-001');
   const [requestA, requestB] = await Promise.all([first, second].map((call) =>
     create(call, [item('TB-001'), item('TB-003')])
   ));
   assert.equal(requestA.status, 201);
   assert.equal(requestB.status, 201);
-  assert.equal(await stock(first, 'TB-001'), 3);
+  assert.equal(await stock(first, 'TB-001'), cameraStock);
   assert.equal(await stock(first, 'TB-003'), 1);
 
   const attempts = await Promise.all([
@@ -78,13 +79,14 @@ test('Hai lượt duyệt đồng thời tranh chiếc cuối và cả phiếu t
   const failure = attempts.find(({ status }) => status === 409).data;
   const otherId = success.id === requestA.data.id ? requestB.data.id : requestA.data.id;
   assert.match(failure.message, /TB-003.*còn 0/);
-  assert.deepEqual(success.items[1].unitCodes, ['TB-003-001']);
-  assert.equal(await stock(first, 'TB-001'), 2);
+  assert.deepEqual(success.items.filter(({ equipmentId }) => equipmentId === 'TB-003')
+    .map(({ unitCode }) => unitCode), ['AUD-001']);
+  assert.equal(await stock(first, 'TB-001'), cameraStock - 1);
   assert.equal(await stock(first, 'TB-003'), 0);
 
   const other = await detail(first, otherId);
   assert.equal(other.data.status, 'pending');
-  assert.ok(other.data.items.every(({ unitCodes }) => unitCodes.length === 0));
+  assert.equal(other.data.items.length, 0);
   assert.deepEqual(other.data.history.map(({ action }) => action), ['request']);
   const approvedCount = (await first('/dashboard')).data.notifications
     .filter(({ type, loanId }) => type === 'approved' && [requestA.data.id, requestB.data.id].includes(loanId)).length;
@@ -93,10 +95,14 @@ test('Hai lượt duyệt đồng thời tranh chiếc cuối và cả phiếu t
 
 test('Luồng nhiều thiết bị, quyền hủy, lịch sử và bàn giao dùng cùng State', async (t) => {
   const call = await fixture(t).start();
-  assert.equal((await create(call, [item('TB-001'), item('TB-001')])).status, 400);
+  const repeated = await create(call, [item('TB-001'), item('TB-001')]);
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.data.lines.length, 1);
+  assert.equal(repeated.data.lines[0].quantity, 2);
   assert.equal((await create(call, [item('TB-001', 1.5)])).status, 400);
   assert.equal((await detail(call, 3)).status, 404);
 
+  const cameraStock = await stock(call, 'TB-001');
   const request = await create(call, [item('TB-001', 2), item('TB-004')]);
   assert.equal(request.status, 201);
   const { id } = request.data;
@@ -104,7 +110,10 @@ test('Luồng nhiều thiết bị, quyền hủy, lịch sử và bàn giao dù
   assert.equal((await action(call, id, 'reject')).status, 400);
   const approved = await action(call, id, 'approve', { note: 'Đã đối chiếu' });
   assert.equal(approved.status, 200);
-  assert.deepEqual(approved.data.items.map(({ unitCodes }) => unitCodes.length), [2, 1]);
+  const cameraCodes = approved.data.items.filter(({ equipmentId }) => equipmentId === 'TB-001')
+    .map(({ unitCode }) => unitCode);
+  assert.equal(new Set(cameraCodes).size, 2);
+  assert.equal(approved.data.items.filter(({ equipmentId }) => equipmentId === 'TB-004').length, 1);
   assert.equal((await action(call, id, 'cancel', { role: 'student' })).status, 403);
 
   const handover = await action(call, id, 'handover');
@@ -112,7 +121,7 @@ test('Luồng nhiều thiết bị, quyền hủy, lịch sử và bàn giao dù
   assert.equal(Date.parse(handover.data.dueAt) - Date.parse(handover.data.updatedAt), 3 * 86_400_000);
   assert.equal((await action(call, id, 'cancel')).status, 409);
   assert.equal((await action(call, id, 'return')).status, 200);
-  assert.equal(await stock(call, 'TB-001'), 3);
+  assert.equal(await stock(call, 'TB-001'), cameraStock);
 
   const { history } = (await detail(call, id)).data;
   assert.deepEqual(history.map(({ fromStatus, toStatus }) => [fromStatus, toStatus]), [
@@ -126,6 +135,7 @@ test('Luồng nhiều thiết bị, quyền hủy, lịch sử và bàn giao dù
   assert.equal(await stock(call, 'TB-004'), 3);
   assert.equal((await action(call, next.id, 'cancel', { note: 'Đổi lịch' })).status, 200);
   assert.equal(await stock(call, 'TB-004'), 4);
+  assert.equal((await detail(call, next.id)).data.items[0].status, 'released');
 
   const rejected = (await create(call, [item('TB-001')])).data;
   assert.equal((await action(call, rejected.id, 'reject', { note: 'Lịch sử dụng thay đổi' })).status, 200);
@@ -169,7 +179,7 @@ test('Nâng cấp dữ liệu cũ giữ trạng thái, tồn kho và thông báo
       const loan = repository.findLoan(8);
       assert.equal(loan.status, 'borrowed');
       assert.equal(loan.dueAt, '2026-12-04T09:00:00.000Z');
-      assert.deepEqual(loan.items[0].unitCodes, ['TB-001-001']);
+      assert.equal(loan.items[0].unitCode, 'CAM-001');
       assert.equal(repository.findEquipment('TB-001').available, 0);
       assert.equal(repository.listNotifications('demo-student')[0].id, 3);
       assert.deepEqual(repository.listLoanHistory(8).map(({ action }) => action), ['migration', 'request']);
