@@ -14,7 +14,7 @@ const types = {
 };
 
 // Cấu trúc phản hồi API thống nhất:
-//   thành công -> HTTP 2xx + dữ liệu JSON
+//   thành công -> HTTP 2xx + dữ liệu JSON (hoặc raw CSV cho export)
 //   thất bại   -> HTTP 4xx/5xx + { message, status, code }
 const errorCodes = {
   400: 'BAD_REQUEST',
@@ -33,6 +33,15 @@ function json(response, status, payload, headers = {}) {
     ...headers,
   });
   response.end(JSON.stringify(payload));
+}
+
+function rawResponse(response, status, contentType, body, extraHeaders = {}) {
+  response.writeHead(status, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  response.end(body);
 }
 
 function fail(response, status, message) {
@@ -66,6 +75,21 @@ function safeParse(raw) {
 
 function sessionCookie(token, maxAge) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+}
+
+function reportFilterFromSearchParams(searchParams) {
+  return {
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
+    category: searchParams.get('category') ?? 'all',
+  };
+}
+
+function sendRouteResult(response, result) {
+  if (result?.raw) {
+    return rawResponse(response, result.status, result.contentType, result.body, result.headers);
+  }
+  return json(response, ...result);
 }
 
 /**
@@ -250,11 +274,41 @@ export function createHttpHandler(service, auth = null, inventoryModule = null) 
     return null;
   }
 
-  async function routeLoans(method, pathname, user, body) {
+  async function routeLoans(method, pathname, user, body, url) {
+    const { searchParams } = url;
+
     if (method === 'GET' && pathname === '/api/dashboard') return [200, service.dashboard(user)];
+    if (method === 'GET' && pathname === '/api/notifications') {
+      const unreadOnly = ['1', 'true'].includes((searchParams.get('unreadOnly') ?? '').toLowerCase());
+      return [200, service.listNotifications(user, { unreadOnly })];
+    }
+    if (method === 'GET' && pathname === '/api/reports') {
+      const format = searchParams.get('format') ?? 'json';
+      const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), format);
+      const headers = result.filename
+        ? { 'Content-Disposition': `attachment; filename="${result.filename}"` }
+        : {};
+      return { raw: true, status: 200, contentType: result.contentType, body: result.body, headers };
+    }
+    if (method === 'GET' && pathname === '/api/reports/export.csv') {
+      const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), 'csv');
+      return {
+        raw: true,
+        status: 200,
+        contentType: result.contentType,
+        body: result.body,
+        headers: { 'Content-Disposition': `attachment; filename="${result.filename}"` },
+      };
+    }
     if (method === 'POST' && pathname === '/api/loans') return [201, service.requestLoan(user, body())];
     if (method === 'POST' && pathname === '/api/loans/overdue-check') return [200, service.checkOverdue(user)];
+    if (method === 'POST' && pathname === '/api/loans/reminders/check') return [200, service.checkReminders(user)];
     if (method === 'POST' && pathname === '/api/notifications/read') return [200, service.markAllRead(user)];
+
+    const singleReadPath = /^\/api\/notifications\/(\d+)\/read$/.exec(pathname);
+    if (method === 'POST' && singleReadPath) {
+      return [200, service.markNotificationRead(user, Number(singleReadPath[1]))];
+    }
 
     const detailPath = /^\/api\/loans\/(\d+)$/.exec(pathname);
     if (method === 'GET' && detailPath) return [200, service.getLoan(user, Number(detailPath[1]))];
@@ -314,9 +368,9 @@ export function createHttpHandler(service, auth = null, inventoryModule = null) 
           if (!['student', 'staff'].includes(role)) throw new AppError(400, 'Vai trò demo không hợp lệ.');
           const user = service.getDemoUser(role);
           const result = (await routeInventory(method, pathname, user, body, optionalBody, url))
-            ?? (await routeLoans(method, pathname, user, body));
+            ?? (await routeLoans(method, pathname, user, body, url));
           if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
-          return json(response, ...result);
+          return sendRouteResult(response, result);
         }
 
         // --- Các API công khai: đăng nhập / đăng xuất (qua Facade) ---
@@ -337,13 +391,13 @@ export function createHttpHandler(service, auth = null, inventoryModule = null) 
         const actorUser = context.account.toPublic();
         const result = (await routeAccounts(method, pathname, context, body, url))
           ?? (await routeInventory(method, pathname, actorUser, body, optionalBody, url))
-          ?? (await routeLoans(method, pathname, actorUser, body));
+          ?? (await routeLoans(method, pathname, actorUser, body, url));
         if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
-        return json(response, ...result);
+        return sendRouteResult(response, result);
       }
 
       const path = pathname === '/' ? '/index.html' : pathname;
-      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|accounts\.js|assets\/[a-z0-9.-]+)$/i.test(path);
+      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|ui-kit\.js|accounts\.js|assets\/[a-z0-9.-]+)$/i.test(path);
       if (!['GET', 'HEAD'].includes(method) || !staticPath || !Object.hasOwn(types, extname(path))) {
         throw new AppError(404, 'Không tìm thấy trang.');
       }

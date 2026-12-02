@@ -53,12 +53,16 @@ const facade = new AuthFacade(mongo.accounts, mongo.sessions, {
 });
 const auth = { facade, accounts, chain: buildAuthChain(facade, mongo.sessions) };
 
+const reminderIntervalMs = Number(process.env.REMINDER_INTERVAL_MS ?? 60_000);
+const stopReminders = loanService.reminders.startScheduler(reminderIntervalMs);
+
 const server = createServer(createHttpHandler(loanService, auth, inventoryModule));
 server.listen(Number(process.env.PORT ?? 4173), '127.0.0.1', () => {
   console.log(`Kho Thiết Bị · http://127.0.0.1:${server.address().port}`);
 });
 
 function stop() {
+  stopReminders();
   server.close(async () => {
     repository.close();
     await mongo.client.close();

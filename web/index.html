@@ -20,7 +20,7 @@
       <div class="account-controls">
         <a class="icon-button header-bell" href="#thong-bao" aria-label="Thông báo">
           <span data-icon="bell"></span>
-          <span class="unread-indicator" hidden></span>
+          <span class="unread-count" data-unread-badge hidden>0</span>
         </a>
         <details class="role-picker">
           <summary aria-label="Mở menu tài khoản">
@@ -55,6 +55,8 @@
       </section>
 
       <section id="metrics" class="metrics" aria-label="Tình trạng kho và phiếu mượn"></section>
+
+      <section id="role-dashboard" class="role-dashboard" aria-label="Tổng quan theo vai trò"></section>
 
       <section id="catalog" class="catalog" aria-labelledby="catalog-heading">
         <div class="section-heading catalog-heading">
@@ -115,7 +117,7 @@
       <div class="section-heading">
         <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn &amp; hạn trả</h1><p id="loan-description"></p></div>
         <button type="button" class="button primary" id="new-loan" hidden><span data-icon="plus"></span> Tạo phiếu mượn</button>
-        <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra quá hạn</button>
+        <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra nhắc hạn</button>
       </div>
       <label class="search loan-search" hidden>
         <span data-icon="search"></span>
@@ -157,11 +159,70 @@
       <div id="bao-tri-list" class="item-list"></div>
     </section>
 
+    <section id="bao-cao" class="page-view secondary-view" aria-labelledby="reports-heading" hidden>
+      <div class="section-heading">
+        <div>
+          <h1 id="reports-heading" tabindex="-1">Báo cáo mượn trả</h1>
+          <p id="report-description">Thống kê lượt mượn, thiết bị được mượn nhiều và phiếu quá hạn theo khoảng thời gian và nhóm thiết bị.</p>
+        </div>
+        <button type="button" class="button primary" id="export-csv-btn"><span data-icon="download"></span> Xuất CSV</button>
+      </div>
+
+      <form id="report-filter-form" class="report-filter-bar" aria-label="Bộ lọc báo cáo">
+        <label class="field-group">
+          <span>Từ ngày</span>
+          <input type="date" id="report-from" name="from">
+        </label>
+        <label class="field-group">
+          <span>Đến ngày</span>
+          <input type="date" id="report-to" name="to">
+        </label>
+        <label class="field-group">
+          <span>Nhóm thiết bị</span>
+          <select id="report-category" name="category">
+            <option value="all">Tất cả nhóm</option>
+            <option value="imaging">Ghi hình</option>
+            <option value="audio">Âm thanh</option>
+            <option value="accessories">Phụ kiện</option>
+            <option value="storage">Lưu trữ</option>
+          </select>
+        </label>
+        <div class="report-filter-actions">
+          <button type="submit" class="button primary small">Áp dụng</button>
+          <button type="button" class="button secondary small" id="report-reset-btn">Đặt lại</button>
+        </div>
+      </form>
+
+      <div id="report-error" class="ui-alert error" role="alert" hidden></div>
+      <section id="report-summary" class="metrics four-col" aria-label="Số liệu tổng hợp báo cáo"></section>
+
+      <section class="report-section" aria-labelledby="report-top-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="report-top-heading">Thiết bị được mượn nhiều nhất</h2>
+            <p id="report-filter-caption"></p>
+          </div>
+        </div>
+        <div id="report-top-equipment"></div>
+      </section>
+
+      <section class="report-section" aria-labelledby="report-loans-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="report-loans-heading">Danh sách phiếu trong bộ lọc</h2>
+            <p>Số liệu trên bảng này đồng nhất hoàn toàn với tệp CSV xuất ra.</p>
+          </div>
+        </div>
+        <div id="report-loans-table"></div>
+      </section>
+    </section>
+
     <section id="thong-bao" class="page-view secondary-view" aria-labelledby="notifications-heading" hidden>
       <div class="section-heading">
         <div><h1 id="notifications-heading" tabindex="-1">Thông báo</h1><p id="notification-description"></p></div>
-        <button type="button" class="button secondary" id="read-all" hidden><span data-icon="check"></span> Đánh dấu đã đọc</button>
+        <button type="button" class="button secondary" id="read-all" hidden><span data-icon="check"></span> Đánh dấu tất cả đã đọc</button>
       </div>
+      <div id="notification-filters" class="filters" aria-label="Lọc thông báo"></div>
       <div id="notifications-list" class="item-list"></div>
     </section>
 
@@ -219,7 +280,8 @@
       <a href="#tong-quan" aria-current="page"><span data-icon="home"></span> Tổng quan</a>
       <a href="#phieu-muon"><span data-icon="clipboard"></span> Phiếu mượn</a>
       <a href="#bao-tri" id="nav-maintenance" hidden><span data-icon="wrench"></span> Bảo trì <span class="unread-indicator" id="maintenance-nav-dot" hidden></span></a>
-      <a href="#thong-bao"><span data-icon="bell"></span> Thông báo <span class="unread-indicator" hidden></span></a>
+      <a href="#bao-cao" id="nav-reports" hidden><span data-icon="barChart"></span> Báo cáo</a>
+      <a href="#thong-bao"><span data-icon="bell"></span> Thông báo <span class="unread-count" data-unread-badge hidden>0</span></a>
       <a href="#tai-khoan" id="nav-accounts" hidden><span data-icon="shield"></span> Tài khoản</a>
     </div>
   </nav>

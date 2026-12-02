@@ -15,8 +15,12 @@ function loanTitle(loan) {
     .join(', ');
 }
 
-function buildNotification(event, repository) {
-  const { type, loan, extension, returnedItems } = event;
+export function reminderEventKey(type, dueAt) {
+  return dueAt ? `${type}:${dueAt}` : type;
+}
+
+export function buildNotification(event, repository) {
+  const { type, loan, extension, returnedItems, reason } = event;
   const name = loanTitle(loan);
 
   switch (type) {
@@ -27,13 +31,15 @@ function buildNotification(event, repository) {
         title: 'Phiếu đã được duyệt',
         message: `Phiếu #${loan.id} (${name}) đã được giữ chỗ. Bạn có thể đến kho để nhận thiết bị.`,
       };
-    case 'rejected':
+    case 'rejected': {
+      const suffix = reason ? ` Lý do: ${reason}` : '';
       return {
         userId: loan.borrowerId,
         eventKey: 'rejected',
         title: 'Phiếu bị từ chối',
-        message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.`,
+        message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.${suffix}`,
       };
+    }
     case 'cancelled':
       return {
         userId: loan.borrowerId,
@@ -78,10 +84,17 @@ function buildNotification(event, repository) {
         message: `Phiếu #${loan.id} (${name}) đã hoàn tất nhận trả.${suffix}`,
       };
     }
+    case 'due_soon':
+      return {
+        userId: loan.borrowerId,
+        eventKey: reminderEventKey('due_soon', loan.dueAt),
+        title: 'Thiết bị sắp đến hạn trả',
+        message: `Phiếu #${loan.id} (${name}) sẽ đến hạn trả vào ${formatDue(loan.dueAt)} (trong vòng 24 giờ). Vui lòng chuẩn bị hoàn trả đúng hạn.`,
+      };
     case 'overdue':
       return {
         userId: loan.borrowerId,
-        eventKey: 'overdue',
+        eventKey: reminderEventKey('overdue', loan.dueAt),
         title: 'Thiết bị đã quá hạn',
         message: `Phiếu #${loan.id} (${name}) đã quá hạn trả (${formatDue(loan.dueAt)}). Vui lòng liên hệ kho thiết bị.`,
       };
@@ -115,16 +128,32 @@ function buildNotification(event, repository) {
   }
 }
 
+/**
+ * Event Bus cho kiến trúc Event-Driven Architecture (EDA) kết hợp mẫu Observer.
+ * Các nghiệp vụ chỉ phát sự kiện (publish); các observer đăng ký lắng nghe độc lập.
+ */
 export class LoanEvents {
   #observers = new Set();
+  #typedObservers = new Map();
 
   subscribe(observer) {
     this.#observers.add(observer);
     return () => this.#observers.delete(observer);
   }
 
+  on(type, observer) {
+    const handlers = this.#typedObservers.get(type) ?? new Set();
+    handlers.add(observer);
+    this.#typedObservers.set(type, handlers);
+    return () => handlers.delete(observer);
+  }
+
   publish(event) {
     for (const observer of this.#observers) observer(event);
+    const typed = this.#typedObservers.get(event.type);
+    if (typed) {
+      for (const observer of typed) observer(event);
+    }
   }
 }
 
