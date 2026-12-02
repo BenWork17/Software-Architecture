@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { AppError } from '../domain/loans.js';
+import { COMMANDS, createInventoryModule, QUERIES } from '../inventory/cqrs/index.js';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -18,7 +19,7 @@ function json(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readObject(request) {
+async function readObject(request, { allowEmpty = false } = {}) {
   let size = 0;
   const chunks = [];
 
@@ -28,6 +29,7 @@ async function readObject(request) {
   }
 
   if (size > 32768) throw new AppError(413, 'Dữ liệu gửi lên vượt quá giới hạn.');
+  if (size === 0 && allowEmpty) return {};
 
   try {
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -38,23 +40,214 @@ async function readObject(request) {
   }
 }
 
-export function createHttpHandler(service) {
+export function createHttpHandler(service, inventoryModule) {
+  const inventory = inventoryModule ?? createInventoryModule(service.repository, service.clock);
+
   return async (request, response) => {
     try {
-      const pathname = new URL(request.url, 'http://localhost').pathname;
+      const parsedUrl = new URL(request.url, 'http://localhost');
+      const pathname = parsedUrl.pathname;
+      const searchParams = parsedUrl.searchParams;
       const method = request.method;
 
       if (pathname.startsWith('/api/')) {
         const role = request.headers['x-demo-role'] ?? 'student';
         if (!['student', 'staff'].includes(role)) throw new AppError(400, 'Vai trò demo không hợp lệ.');
         const user = service.getDemoUser(role);
+        const context = { user };
 
         if (method === 'GET' && pathname === '/api/dashboard') {
           return json(response, 200, service.dashboard(user));
         }
-        if (method === 'GET' && pathname === '/api/maintenance') {
-          return json(response, 200, service.listMaintenance(user));
+
+        // --- Phân hệ Nam (CQRS: Query Side) ---
+        if (method === 'GET' && pathname === '/api/catalog') {
+          return json(
+            response,
+            200,
+            inventory.queryBus.execute(
+              QUERIES.SEARCH_CATALOG,
+              {
+                q: searchParams.get('q') ?? '',
+                category: searchParams.get('category') ?? 'all',
+                unitStatus: searchParams.get('unitStatus') ?? 'all',
+                availability: searchParams.get('availability') ?? 'all',
+                page: searchParams.get('page') ?? 1,
+                pageSize: searchParams.get('pageSize') ?? 4,
+              },
+              context
+            )
+          );
         }
+
+        const catalogItemPath = /^\/api\/catalog\/([^/]+)$/.exec(pathname);
+        if (method === 'GET' && catalogItemPath) {
+          return json(
+            response,
+            200,
+            inventory.queryBus.execute(
+              QUERIES.GET_EQUIPMENT_DETAIL,
+              { id: decodeURIComponent(catalogItemPath[1]) },
+              context
+            )
+          );
+        }
+
+        const unitHistoryPath = /^\/api\/units\/([^/]+)\/history$/.exec(pathname);
+        if (method === 'GET' && unitHistoryPath) {
+          return json(
+            response,
+            200,
+            inventory.queryBus.execute(
+              QUERIES.GET_EQUIPMENT_UNIT_HISTORY,
+              { unitRef: decodeURIComponent(unitHistoryPath[1]) },
+              context
+            )
+          );
+        }
+
+        if (method === 'GET' && pathname === '/api/maintenance') {
+          return json(
+            response,
+            200,
+            inventory.queryBus.execute(
+              QUERIES.LIST_MAINTENANCE_RECORDS,
+              {
+                status: searchParams.get('status') ?? 'all',
+                q: searchParams.get('q') ?? '',
+              },
+              context
+            )
+          );
+        }
+
+        const maintenanceDetailPath = /^\/api\/maintenance\/(\d+)$/.exec(pathname);
+        if (method === 'GET' && maintenanceDetailPath) {
+          return json(
+            response,
+            200,
+            inventory.queryBus.execute(
+              QUERIES.GET_MAINTENANCE_DETAIL,
+              { id: Number(maintenanceDetailPath[1]) },
+              context
+            )
+          );
+        }
+
+        // --- Phân hệ Nam (CQRS: Command Side) ---
+        if (method === 'POST' && pathname === '/api/catalog') {
+          return json(
+            response,
+            201,
+            inventory.commandBus.dispatch(COMMANDS.CREATE_EQUIPMENT, await readObject(request), context)
+          );
+        }
+
+        if ((method === 'PATCH' || method === 'PUT') && catalogItemPath) {
+          const body = await readObject(request);
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.UPDATE_EQUIPMENT,
+              { ...body, id: decodeURIComponent(catalogItemPath[1]) },
+              context
+            )
+          );
+        }
+
+        const catalogPausePath = /^\/api\/catalog\/([^/]+)\/borrowing-status$/.exec(pathname);
+        if (method === 'POST' && catalogPausePath) {
+          const body = await readObject(request);
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.SET_EQUIPMENT_BORROWING_STATUS,
+              { ...body, id: decodeURIComponent(catalogPausePath[1]) },
+              context
+            )
+          );
+        }
+
+        const catalogUnitsPath = /^\/api\/catalog\/([^/]+)\/units$/.exec(pathname);
+        if (method === 'POST' && catalogUnitsPath) {
+          const body = await readObject(request, { allowEmpty: true });
+          return json(
+            response,
+            201,
+            inventory.commandBus.dispatch(
+              COMMANDS.ADD_EQUIPMENT_UNIT,
+              { ...body, equipmentId: decodeURIComponent(catalogUnitsPath[1]) },
+              context
+            )
+          );
+        }
+
+        const unitUpdatePath = /^\/api\/units\/([^/]+)$/.exec(pathname);
+        if ((method === 'PATCH' || method === 'PUT') && unitUpdatePath) {
+          const body = await readObject(request);
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.UPDATE_EQUIPMENT_UNIT,
+              { ...body, unitRef: decodeURIComponent(unitUpdatePath[1]) },
+              context
+            )
+          );
+        }
+
+        if (method === 'POST' && pathname === '/api/maintenance') {
+          return json(
+            response,
+            201,
+            inventory.commandBus.dispatch(COMMANDS.CREATE_MAINTENANCE_TICKET, await readObject(request), context)
+          );
+        }
+
+        const maintenanceStartPath = /^\/api\/maintenance\/(\d+)\/start$/.exec(pathname);
+        if (method === 'POST' && maintenanceStartPath) {
+          const body = await readObject(request, { allowEmpty: true });
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.START_MAINTENANCE_TICKET,
+              { ...body, id: Number(maintenanceStartPath[1]) },
+              context
+            )
+          );
+        }
+
+        if ((method === 'PATCH' || method === 'PUT') && maintenanceDetailPath) {
+          const body = await readObject(request);
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.UPDATE_MAINTENANCE_PROGRESS,
+              { ...body, id: Number(maintenanceDetailPath[1]) },
+              context
+            )
+          );
+        }
+
+        const maintenanceCompletePath = /^\/api\/maintenance\/(\d+)\/complete$/.exec(pathname);
+        if (method === 'POST' && maintenanceCompletePath) {
+          const body = await readObject(request);
+          return json(
+            response,
+            200,
+            inventory.commandBus.dispatch(
+              COMMANDS.COMPLETE_MAINTENANCE,
+              { ...body, id: Number(maintenanceCompletePath[1]) },
+              context
+            )
+          );
+        }
+
+        // --- Phân hệ Phiếu mượn, Bàn giao, Gia hạn, Nhận trả & Thông báo ---
         if (method === 'POST' && pathname === '/api/loans') {
           return json(response, 201, service.requestLoan(user, await readObject(request)));
         }

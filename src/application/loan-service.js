@@ -28,6 +28,14 @@ export class LoanService {
     this.#clock = clock;
   }
 
+  get repository() {
+    return this.#repository;
+  }
+
+  get clock() {
+    return this.#clock;
+  }
+
   #enrichLoan(loan) {
     return {
       ...loan,
@@ -67,6 +75,9 @@ export class LoanService {
       for (const line of lines) {
         const equipment = this.#repository.findEquipment(line.equipmentId);
         if (!equipment) throw new AppError(404, `Không tìm thấy thiết bị ${line.equipmentId}.`);
+        if (equipment.isBorrowingPaused) {
+          throw new AppError(409, `Thiết bị ${equipment.name} hiện đang tạm ngừng cho mượn.`);
+        }
         if (equipment.available < line.quantity) {
           throw new AppError(
             409,
@@ -110,6 +121,10 @@ export class LoanService {
         const allocations = [];
 
         for (const line of lines) {
+          const equipment = this.#repository.findEquipment(line.equipmentId);
+          if (equipment?.isBorrowingPaused) {
+            throw new AppError(409, `Thiết bị ${equipment.name} hiện đang tạm ngừng cho mượn nên không thể duyệt phiếu.`);
+          }
           const availableUnits = this.#repository.findAvailableUnits(line.equipmentId, line.quantity);
           if (availableUnits.length < line.quantity) {
             throw new AppError(

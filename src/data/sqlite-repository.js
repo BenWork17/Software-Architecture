@@ -4,13 +4,27 @@ import { migrateDatabase } from './migrations.js';
 import { seedDatabase } from './seed.js';
 
 const equipmentQuery = `
-  SELECT e.*,
+  SELECT e.id, e.name, e.category, e.description, e.photo, e.quantity,
+    e.storage_location AS storageLocation,
+    e.is_borrowing_paused AS isBorrowingPaused,
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id) AS totalUnits,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'available') AS available,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'reserved') AS reservedCount,
     (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'borrowed') AS borrowedCount,
-    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'maintenance') AS maintenanceCount
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'maintenance') AS maintenanceCount,
+    (SELECT COUNT(*) FROM equipment_units u WHERE u.equipment_id = e.id AND u.status = 'retired') AS retiredCount
   FROM equipment e
 `;
+
+function formatEquipmentRow(row) {
+  if (!row) return undefined;
+  const isBorrowingPaused = Boolean(row.isBorrowingPaused);
+  return {
+    ...row,
+    isBorrowingPaused,
+    canBorrow: !isBorrowingPaused && row.available > 0,
+  };
+}
 
 const loanQuery = `
   SELECT l.id, l.equipment_id AS equipmentId, l.borrower_id AS borrowerId, l.purpose, l.status,
@@ -31,6 +45,10 @@ export class SqliteRepository {
     this.#database.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
     migrateDatabase(this.#database, this);
     seedDatabase(this.#database, this);
+  }
+
+  get database() {
+    return this.#database;
   }
 
   close() {
@@ -54,11 +72,11 @@ export class SqliteRepository {
   }
 
   listEquipment() {
-    return this.#database.prepare(`${equipmentQuery} ORDER BY e.id`).all();
+    return this.#database.prepare(`${equipmentQuery} ORDER BY e.id`).all().map(formatEquipmentRow);
   }
 
   findEquipment(id) {
-    return this.#database.prepare(`${equipmentQuery} WHERE e.id = ?`).get(id);
+    return formatEquipmentRow(this.#database.prepare(`${equipmentQuery} WHERE e.id = ?`).get(id));
   }
 
   findAvailableUnits(equipmentId, limit) {
@@ -397,19 +415,26 @@ export class SqliteRepository {
 
   listMaintenanceRecords() {
     return this.#database.prepare(`
-      SELECT m.id, m.unit_id AS unitId, m.loan_id AS loanId, m.loan_item_id AS loanItemId,
-             m.issue_type AS issueType, m.description, m.status,
-             m.reported_by AS reportedBy, m.reported_at AS reportedAt, m.resolved_at AS resolvedAt,
-             eu.code AS unitCode, eu.status AS unitStatus,
+      SELECT m.id, m.ticket_code AS ticketCode, m.unit_id AS unitId, m.loan_id AS loanId,
+             m.loan_item_id AS loanItemId, m.issue_type AS issueType, m.description, m.status,
+             m.reported_by AS reportedBy, m.reported_at AS reportedAt,
+             m.started_at AS startedAt, m.handled_by AS handledBy,
+             m.resolution_note AS resolutionNote, m.outcome, m.resolved_at AS resolvedAt,
+             eu.code AS unitCode, eu.status AS unitStatus, eu.condition_note AS unitConditionNote,
              e.id AS equipmentId, e.name AS equipmentName, e.category,
-             b.name AS borrowerName, r.name AS reportedByName
+             e.storage_location AS storageLocation,
+             b.name AS borrowerName, r.name AS reportedByName, h.name AS handledByName
       FROM maintenance_records m
       JOIN equipment_units eu ON eu.id = m.unit_id
       JOIN equipment e ON e.id = eu.equipment_id
-      JOIN loans l ON l.id = m.loan_id
-      JOIN users b ON b.id = l.borrower_id
+      LEFT JOIN loans l ON l.id = m.loan_id
+      LEFT JOIN users b ON b.id = l.borrower_id
       JOIN users r ON r.id = m.reported_by
-      ORDER BY m.reported_at DESC, m.id DESC
+      LEFT JOIN users h ON h.id = m.handled_by
+      ORDER BY
+        CASE m.status WHEN 'pending' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END ASC,
+        m.reported_at DESC,
+        m.id DESC
     `).all();
   }
 

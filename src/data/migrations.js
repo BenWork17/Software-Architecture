@@ -3,6 +3,17 @@ const EQUIPMENT_PREFIXES = {
   'TB-002': 'GMB',
   'TB-003': 'AUD',
   'TB-004': 'SSD',
+  'TB-005': 'MIC',
+  'TB-006': 'TRP',
+};
+
+const DEFAULT_STORAGE_LOCATIONS = {
+  'TB-001': 'Tủ chống ẩm A1',
+  'TB-002': 'Kệ phụ kiện B2',
+  'TB-003': 'Tủ âm thanh A2',
+  'TB-004': 'Ngăn lưu trữ C1',
+  'TB-005': 'Tủ âm thanh A3',
+  'TB-006': 'Kệ phụ kiện B1',
 };
 
 const CATEGORY_PREFIXES = {
@@ -22,6 +33,74 @@ export function unitCodePrefix(equipmentId, category) {
 
 function tableColumns(database, tableName) {
   return new Set(database.prepare(`PRAGMA table_info(${tableName})`).all().map((column) => column.name));
+}
+
+function migrateEquipmentCatalogColumns(database) {
+  const columns = tableColumns(database, 'equipment');
+  if (!columns.has('storage_location')) {
+    database.exec("ALTER TABLE equipment ADD COLUMN storage_location TEXT NOT NULL DEFAULT ''");
+  }
+  if (!columns.has('is_borrowing_paused')) {
+    database.exec('ALTER TABLE equipment ADD COLUMN is_borrowing_paused INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const updateLocation = database.prepare(`
+    UPDATE equipment SET storage_location = ? WHERE id = ? AND storage_location = ''
+  `);
+  for (const [id, location] of Object.entries(DEFAULT_STORAGE_LOCATIONS)) {
+    updateLocation.run(location, id);
+  }
+}
+
+function migrateMaintenanceRecordsSchema(database) {
+  const columns = tableColumns(database, 'maintenance_records');
+  if (
+    columns.has('ticket_code') &&
+    columns.has('resolution_note') &&
+    columns.has('handled_by') &&
+    columns.has('started_at') &&
+    columns.has('outcome')
+  ) {
+    return;
+  }
+
+  database.exec(`
+    CREATE TABLE maintenance_records_v2 (
+      id INTEGER PRIMARY KEY,
+      ticket_code TEXT UNIQUE,
+      unit_id INTEGER NOT NULL REFERENCES equipment_units(id),
+      loan_id INTEGER REFERENCES loans(id),
+      loan_item_id INTEGER UNIQUE REFERENCES loan_items(id),
+      issue_type TEXT NOT NULL CHECK (issue_type IN ('damaged', 'missing_accessories', 'both', 'preventive')),
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'in_progress', 'resolved')),
+      reported_by TEXT NOT NULL REFERENCES users(id),
+      reported_at TEXT NOT NULL,
+      started_at TEXT,
+      handled_by TEXT REFERENCES users(id),
+      resolution_note TEXT NOT NULL DEFAULT '',
+      outcome TEXT CHECK (outcome IN ('returned_to_stock', 'retired')),
+      resolved_at TEXT
+    ) STRICT;
+
+    INSERT INTO maintenance_records_v2 (
+      id, unit_id, loan_id, loan_item_id, issue_type, description,
+      status, reported_by, reported_at, resolved_at
+    )
+    SELECT id, unit_id, loan_id, loan_item_id, issue_type, description,
+           status, reported_by, reported_at, resolved_at
+    FROM maintenance_records;
+
+    DROP TABLE maintenance_records;
+    ALTER TABLE maintenance_records_v2 RENAME TO maintenance_records;
+
+    CREATE INDEX IF NOT EXISTS maintenance_records_status
+      ON maintenance_records (status, reported_at DESC);
+
+    CREATE INDEX IF NOT EXISTS maintenance_records_unit
+      ON maintenance_records (unit_id, reported_at DESC);
+  `);
 }
 
 function migrateLoansColumns(database) {
@@ -164,8 +243,10 @@ function backfillLoanLinesAndItems(database) {
 export function migrateDatabase(database, repository) {
   const now = new Date().toISOString();
   repository.transaction(() => {
+    migrateEquipmentCatalogColumns(database);
     migrateLoansColumns(database);
     migrateNotificationsEventKey(database);
+    migrateMaintenanceRecordsSchema(database);
     backfillEquipmentUnits(database, now);
     backfillLoanLinesAndItems(database);
   });

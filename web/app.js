@@ -17,11 +17,18 @@ const icons = {
   calendarPlus: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4"/>',
   packageCheck: '<path d="m16 16 2 2 4-4"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15M3.29 7 12 12l8.71-5M12 22V12"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  mapPin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+  layers: '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  play: '<polygon points="6 4 20 12 6 20 6 4"/>',
 };
 
 const views = {
   'tong-quan': 'Tổng quan',
   'phieu-muon': 'Phiếu mượn',
+  'bao-tri': 'Bảo trì',
   'thong-bao': 'Thông báo',
 };
 
@@ -50,8 +57,11 @@ const statusLabels = {
 };
 
 const unitStatusLabels = {
-  reserved: 'Giữ chỗ',
-  borrowed: 'Đang mượn',
+  available: 'Có sẵn',
+  reserved: 'Đang giữ chỗ',
+  borrowed: 'Đang cho mượn',
+  maintenance: 'Đang bảo trì',
+  retired: 'Ngừng sử dụng',
   returned_good: 'Trả tốt',
   returned_maintenance: 'Bảo trì',
 };
@@ -60,7 +70,23 @@ const issueTypeLabels = {
   damaged: 'Hỏng thiết bị',
   missing_accessories: 'Thiếu phụ kiện',
   both: 'Hỏng & thiếu phụ kiện',
+  preventive: 'Bảo trì định kỳ',
 };
+
+const maintenanceStatusLabels = {
+  pending: 'Chờ lập phiếu',
+  in_progress: 'Đang bảo trì',
+  resolved: 'Đã hoàn tất',
+};
+
+const maintenanceFilterDefinitions = [
+  ['all', 'Tất cả'],
+  ['pending', 'Chờ lập phiếu'],
+  ['in_progress', 'Đang bảo trì'],
+  ['resolved', 'Đã hoàn tất'],
+];
+
+const presetPhotoSet = new Set(['camera', 'gimbal', 'recorder', 'ssd']);
 
 const loanFilterDefinitions = [
   ['all', 'Tất cả'],
@@ -101,18 +127,44 @@ const returnForm = byId('return-form');
 const extensionDialog = byId('extension-dialog');
 const extensionForm = byId('extension-form');
 const extensionReviewDialog = byId('extension-review-dialog');
+const catalogDialog = byId('catalog-dialog');
+const catalogForm = byId('catalog-form');
+const unitsDialog = byId('units-dialog');
+const addUnitForm = byId('add-unit-form');
+const unitHistoryDialog = byId('unit-history-dialog');
+const maintenanceDialog = byId('maintenance-dialog');
+const maintenanceForm = byId('maintenance-form');
 
-const allDialogs = [loanDialog, handoverDialog, returnDialog, extensionDialog, extensionReviewDialog];
+const allDialogs = [
+  loanDialog,
+  handoverDialog,
+  returnDialog,
+  extensionDialog,
+  extensionReviewDialog,
+  catalogDialog,
+  unitsDialog,
+  unitHistoryDialog,
+  maintenanceDialog,
+];
 
 let currentRole = localStorage.getItem('equipment-demo-role') === 'staff' ? 'staff' : 'student';
 let dashboard;
-let category = 'all';
+let catalogQuery = { q: '', category: 'all', unitStatus: 'all', availability: 'all', page: 1, pageSize: 4 };
+let catalogData = null;
+let maintenanceFilter = 'all';
+let maintenanceSearch = '';
 let loanFilter = 'all';
 let draftLines = [];
 let activeHandoverLoan = null;
 let activeReturnLoan = null;
 let activeExtensionLoan = null;
 let activeReviewLoan = null;
+let activeCatalogEditId = null;
+let activeUnitsEquipmentId = null;
+let activeUnitHistory = null;
+let activeHistoryTab = 'all';
+let activeMaintenanceModal = null;
+let searchDebounceTimer;
 let busy = false;
 let toastTimer;
 
@@ -133,12 +185,14 @@ function formatLoanTitle(loan) {
 
 function pageFromHash() {
   const key = location.hash.slice(1);
+  if (key === 'bao-tri' && currentRole !== 'staff') return 'tong-quan';
   return Object.hasOwn(views, key) ? key : 'tong-quan';
 }
 
 function showPage(focus = false) {
   const page = pageFromHash();
   for (const id of Object.keys(views)) byId(id).hidden = !dashboard || id !== page;
+  byId('nav-maintenance').hidden = currentRole !== 'staff';
   for (const link of navigation.querySelectorAll('a')) {
     if (link.hash === `#${page}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -149,6 +203,18 @@ function showPage(focus = false) {
     (page === 'tong-quan' ? byId('main') : byId(page).querySelector('h1')).focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
+}
+
+async function fetchCatalog(role = currentRole) {
+  const params = new URLSearchParams({
+    q: catalogQuery.q,
+    category: catalogQuery.category,
+    unitStatus: catalogQuery.unitStatus,
+    availability: catalogQuery.availability,
+    page: String(catalogQuery.page),
+    pageSize: String(catalogQuery.pageSize),
+  });
+  return api(`/catalog?${params.toString()}`, { role });
 }
 
 async function api(path, { method = 'GET', payload, role = currentRole } = {}) {
@@ -171,36 +237,125 @@ function notify(message, isError = false) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
 }
 
-function renderEquipment() {
-  if (!dashboard) return;
+function renderPhoto(item) {
+  if (presetPhotoSet.has(item.photo)) {
+    return `<div class="equipment-photo ${escapeHTML(item.photo)}" aria-hidden="true"></div>`;
+  }
+  return `<img class="equipment-photo-img" src="${escapeHTML(item.photo)}" alt="${escapeHTML(item.name)}" loading="lazy">`;
+}
 
-  const query = normalize(byId('search').value);
-  const filtered = dashboard.equipment.filter((item) =>
-    (category === 'all' || item.category === category) && normalize(`${item.name} ${item.id}`).includes(query)
+function hasActiveCatalogFilters() {
+  return Boolean(
+    catalogQuery.q.trim() ||
+    catalogQuery.category !== 'all' ||
+    catalogQuery.unitStatus !== 'all' ||
+    catalogQuery.availability !== 'all'
   );
-  const staff = currentRole === 'staff';
-  byId('catalog-count').textContent = `Hiển thị ${filtered.length} / ${dashboard.equipment.length} loại thiết bị`;
-  for (const button of byId('categories').querySelectorAll('button')) {
-    button.setAttribute('aria-pressed', button.dataset.category === category);
+}
+
+function renderPagination(pagination) {
+  const nav = byId('catalog-pagination');
+  if (!pagination || pagination.totalItems === 0) {
+    nav.hidden = true;
+    nav.innerHTML = '';
+    return;
   }
 
-  byId('equipment-list').innerHTML = filtered.map((item) => {
+  nav.hidden = false;
+  const start = (pagination.page - 1) * pagination.pageSize + 1;
+  const end = Math.min(pagination.totalItems, pagination.page * pagination.pageSize);
+  const pageButtons = [];
+
+  for (let p = 1; p <= pagination.totalPages; p += 1) {
+    pageButtons.push(
+      `<button type="button" class="page-button" data-catalog-page="${p}" ${p === pagination.page ? 'aria-current="page"' : ''}>${p}</button>`
+    );
+  }
+
+  nav.innerHTML = `
+    <span class="pagination-info">Hiển thị ${start}–${end} / ${pagination.totalItems} loại thiết bị · Trang ${pagination.page}/${pagination.totalPages}</span>
+    <div class="pagination-controls">
+      <button type="button" class="page-button" data-catalog-page="${pagination.page - 1}" ${pagination.hasPrev ? '' : 'disabled'}>Trước</button>
+      ${pageButtons.join('')}
+      <button type="button" class="page-button" data-catalog-page="${pagination.page + 1}" ${pagination.hasNext ? '' : 'disabled'}>Sau</button>
+    </div>
+  `;
+}
+
+function renderEquipment() {
+  if (!dashboard || !catalogData) return;
+
+  const staff = currentRole === 'staff';
+  const { items, pagination, summary } = catalogData;
+
+  byId('add-equipment-btn').hidden = !staff;
+  byId('reset-catalog-filters').hidden = !hasActiveCatalogFilters();
+  byId('catalog-count').textContent = `${pagination.totalItems} / ${summary.totalCatalogs} loại thiết bị · ${summary.availableUnits}/${summary.totalUnits} chiếc sẵn sàng`;
+
+  for (const button of byId('categories').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', button.dataset.category === catalogQuery.category);
+  }
+
+  byId('equipment-list').innerHTML = items.map((item) => {
+    const paused = Boolean(item.isBorrowingPaused);
     const available = item.available > 0;
-    const maintenanceTag = item.maintenanceCount > 0
-      ? `<div class="maintenance-tag">${item.maintenanceCount} chiếc đang bảo trì</div>`
+    const badgeClass = paused ? 'soft' : available ? 'good' : 'attention';
+    const badgeText = paused ? 'Tạm ngừng cho mượn' : available ? 'Còn thiết bị' : 'Đang hết';
+    const matchedSet = new Set(item.matchedUnitCodes ?? []);
+
+    const sortedUnits = [...(item.units ?? [])].sort((a, b) => {
+      const aMatch = matchedSet.has(a.code) ? 0 : 1;
+      const bMatch = matchedSet.has(b.code) ? 0 : 1;
+      return aMatch - bMatch || a.code.localeCompare(b.code);
+    });
+    const visibleUnits = sortedUnits.slice(0, 6);
+    const remainingUnits = Math.max(0, sortedUnits.length - visibleUnits.length);
+
+    const statusNotes = [];
+    if (item.maintenanceCount > 0) statusNotes.push(`<span class="maintenance-pill">${item.maintenanceCount} bảo trì</span>`);
+    if (item.retiredCount > 0) statusNotes.push(`<span>${item.retiredCount} ngừng dùng</span>`);
+    if (item.reservedCount > 0) statusNotes.push(`<span>${item.reservedCount} giữ chỗ</span>`);
+    if (item.borrowedCount > 0) statusNotes.push(`<span>${item.borrowedCount} đang mượn</span>`);
+
+    const unitPreview = visibleUnits.length
+      ? `<div class="equipment-unit-preview">${visibleUnits.map((unit) => {
+          const isMatched = matchedSet.has(unit.code);
+          const cls = `${unit.status}${isMatched ? ' matched' : ''}`;
+          if (staff) {
+            return `<button type="button" class="unit-chip-button ${cls}" data-open-unit-history="${escapeHTML(unit.code)}" title="Xem lịch sử ${escapeHTML(unit.code)} (${unitStatusLabels[unit.status] ?? unit.status})"><code>${escapeHTML(unit.code)}</code></button>`;
+          }
+          return `<span class="unit-chip-button ${cls}" title="${unitStatusLabels[unit.status] ?? unit.status}"><code>${escapeHTML(unit.code)}</code></span>`;
+        }).join('')}${remainingUnits > 0 && staff
+          ? `<button type="button" class="unit-chip-button" data-open-units="${escapeHTML(item.id)}">+${remainingUnits} chiếc</button>`
+          : remainingUnits > 0 ? `<span class="unit-chip-button">+${remainingUnits}</span>` : ''}</div>`
       : '';
-    return `<article class="equipment-card">
-      <div class="equipment-photo ${escapeHTML(item.photo)}" aria-hidden="true"></div>
-      <span class="badge ${available ? 'good' : 'attention'}"><span class="badge-dot"></span>${available ? 'Còn thiết bị' : 'Đang hết'}</span>
+
+    const actions = staff
+      ? `<div class="equipment-card-actions">
+          <button type="button" class="button secondary small" data-open-units="${escapeHTML(item.id)}" ${busy ? 'disabled' : ''}>${icon('layers')} Từng chiếc</button>
+          <button type="button" class="button secondary small" data-edit-equipment="${escapeHTML(item.id)}" ${busy ? 'disabled' : ''}>${icon('edit')} Sửa</button>
+          <button type="button" class="button secondary small" data-toggle-pause="${escapeHTML(item.id)}" data-next-paused="${!paused}" ${busy ? 'disabled' : ''}>${icon(paused ? 'play' : 'pause')} ${paused ? 'Mở lại' : 'Tạm ngừng'}</button>
+        </div>`
+      : `<div class="equipment-card-actions">
+          <button type="button" class="button secondary small" data-request="${escapeHTML(item.id)}" ${item.canBorrow && !busy ? '' : 'disabled'}>${icon('plus')} ${paused ? 'Tạm ngừng' : 'Yêu cầu mượn'}</button>
+        </div>`;
+
+    return `<article class="equipment-card ${paused ? 'paused-card' : ''}">
+      ${renderPhoto(item)}
+      <span class="badge ${badgeClass}"><span class="badge-dot"></span>${badgeText}</span>
       <div class="equipment-info">
-        <div class="metadata"><span>${categories[item.category]} · ${categoryDays[item.category]} ngày</span><span>${item.available}/${item.quantity} sẵn</span></div>
+        <div class="metadata"><span>${escapeHTML(item.id)} · ${categories[item.category]} · ${categoryDays[item.category]} ngày</span><span>${item.available}/${item.totalUnits} sẵn</span></div>
         <h3>${escapeHTML(item.name)}</h3>
-        ${maintenanceTag}
+        <div class="equipment-location">${icon('mapPin')}<span>${escapeHTML(item.storageLocation || 'Chưa cập nhật vị trí kho')}</span></div>
+        ${statusNotes.length ? `<div class="equipment-status-summary">${statusNotes.join(' · ')}</div>` : ''}
         <p>${escapeHTML(item.description)}</p>
-        ${staff ? '' : `<button type="button" class="button secondary small" data-request="${escapeHTML(item.id)}" ${available && !busy ? '' : 'disabled'}>${icon('plus')} Yêu cầu mượn</button>`}
+        ${unitPreview}
+        ${actions}
       </div>
     </article>`;
-  }).join('') || empty('Không tìm thấy thiết bị phù hợp.');
+  }).join('') || empty('Không tìm thấy thiết bị phù hợp với từ khóa hoặc bộ lọc hiện tại.');
+
+  renderPagination(pagination);
 }
 
 function renderMetrics() {
@@ -320,6 +475,12 @@ function renderLoans() {
               ? 'maintenance'
               : item.status === 'borrowed' ? 'borrowed' : '';
           const noteHint = item.returnNote || item.handoverNote;
+          if (staff) {
+            return `<button type="button" class="unit-chip ${chipClass}" data-open-unit-history="${escapeHTML(item.unitCode)}" title="Xem lịch sử ${escapeHTML(item.unitCode)}">
+              <code>${escapeHTML(item.unitCode)}</code>
+              <span>${unitStatusLabels[item.status] ?? item.status}</span>
+            </button>`;
+          }
           return `<span class="unit-chip ${chipClass}" title="${escapeHTML(noteHint || item.equipmentName)}">
             <code>${escapeHTML(item.unitCode)}</code>
             <span>${unitStatusLabels[item.status] ?? item.status}</span>
@@ -385,33 +546,109 @@ function renderLoans() {
   renderMaintenance();
 }
 
+function renderMaintenanceCard(record) {
+  const statusTone = record.status === 'resolved'
+    ? 'good'
+    : record.status === 'in_progress' ? '' : 'attention';
+  const ticketTag = record.ticketCode
+    ? `<span class="loan-id-tag">${escapeHTML(record.ticketCode)}</span>`
+    : '<span class="loan-id-tag">Chưa lập phiếu</span>';
+
+  const actions = [];
+  if (record.status === 'pending') {
+    actions.push(`<button type="button" class="button small primary" data-maint-start="${record.id}" ${busy ? 'disabled' : ''}>${icon('wrench')} Lập phiếu</button>`);
+    actions.push(`<button type="button" class="button small secondary" data-maint-complete="${record.id}" ${busy ? 'disabled' : ''}>${icon('check')} Đưa về kho</button>`);
+  } else if (record.status === 'in_progress') {
+    actions.push(`<button type="button" class="button small secondary" data-maint-progress="${record.id}" ${busy ? 'disabled' : ''}>${icon('edit')} Ghi xử lý</button>`);
+    actions.push(`<button type="button" class="button small primary" data-maint-complete="${record.id}" ${busy ? 'disabled' : ''}>${icon('check')} Đưa về kho</button>`);
+  }
+  actions.push(`<button type="button" class="button small secondary" data-open-unit-history="${escapeHTML(record.unitCode)}" ${busy ? 'disabled' : ''}>${icon('history')} Lịch sử</button>`);
+
+  const outcomeBadge = record.outcome === 'returned_to_stock'
+    ? '<span class="badge good">Đã đưa về kho (+1 sẵn sàng)</span>'
+    : record.outcome === 'retired'
+      ? '<span class="badge soft">Đã ngừng sử dụng</span>'
+      : '';
+
+  const resolutionHtml = record.resolutionNote
+    ? `<div class="resolution-box ${record.status === 'resolved' ? 'resolved' : ''}"><strong>Nội dung xử lý:</strong> ${escapeHTML(record.resolutionNote)}</div>`
+    : '';
+
+  const originText = record.loanId
+    ? `Từ phiếu #${record.loanId} (${escapeHTML(record.borrowerName ?? '')})`
+    : 'Bảo trì chủ động tại kho';
+
+  const dates = [
+    `<span>${originText}</span>`,
+    `<span>Ghi nhận bởi ${escapeHTML(record.reportedByName)} lúc ${dateLabel(record.reportedAt)}</span>`,
+  ];
+  if (record.startedAt) {
+    dates.push(`<span>Lập phiếu ${dateLabel(record.startedAt)}${record.handledByName ? ` (${escapeHTML(record.handledByName)})` : ''}</span>`);
+  }
+  if (record.resolvedAt) {
+    dates.push(`<span>Hoàn tất ${dateLabel(record.resolvedAt)}</span>`);
+  }
+
+  return `<article class="list-item">
+    <span class="item-icon ${record.status === 'resolved' ? '' : 'attention'}" data-icon>${icon('wrench')}</span>
+    <div class="item-content">
+      <div class="item-title">
+        ${ticketTag}
+        <button type="button" class="unit-chip-button ${record.unitStatus}" data-open-unit-history="${escapeHTML(record.unitCode)}"><code>${escapeHTML(record.unitCode)}</code></button>
+        <h2>${escapeHTML(record.equipmentName)}</h2>
+        <span class="badge attention">${escapeHTML(issueTypeLabels[record.issueType] ?? record.issueType)}</span>
+        <span class="badge ${statusTone}">${escapeHTML(maintenanceStatusLabels[record.status] ?? record.status)}</span>
+        ${outcomeBadge}
+      </div>
+      <p>${escapeHTML(record.description)}</p>
+      ${resolutionHtml}
+      <p class="dates">${dates.join('')}</p>
+    </div>
+    <div class="list-actions">${actions.join('')}</div>
+  </article>`;
+}
+
 function renderMaintenance() {
   const section = byId('maintenance-section');
   const staff = currentRole === 'staff';
   section.hidden = !staff;
+  byId('new-maintenance-btn').hidden = !staff;
   if (!staff) return;
 
-  const records = dashboard.maintenance ?? [];
-  const countBadge = byId('maintenance-count-badge');
-  countBadge.hidden = records.length === 0;
-  countBadge.textContent = `${records.length} thiết bị`;
+  const allRecords = dashboard.maintenance ?? [];
+  const openRecords = allRecords.filter((record) => record.status !== 'resolved');
 
-  byId('maintenance-list').innerHTML = records.map((record) => `<article class="list-item">
-    <span class="item-icon attention" data-icon>${icon('wrench')}</span>
-    <div class="item-content">
-      <div class="item-title">
-        <span class="loan-id-tag">${escapeHTML(record.unitCode)}</span>
-        <h2>${escapeHTML(record.equipmentName)}</h2>
-        <span class="badge attention">${escapeHTML(issueTypeLabels[record.issueType] ?? record.issueType)}</span>
-        <span class="badge soft">Chờ bảo trì</span>
-      </div>
-      <p>${escapeHTML(record.description)}</p>
-      <p class="dates">
-        <span>Từ phiếu #${record.loanId} (${escapeHTML(record.borrowerName)})</span>
-        <span>Ghi nhận bởi ${escapeHTML(record.reportedByName)} lúc ${dateLabel(record.reportedAt)}</span>
-      </p>
-    </div>
-  </article>`).join('') || empty('Hiện chưa có thiết bị nào chờ bảo trì.');
+  const navDot = byId('maintenance-nav-dot');
+  navDot.hidden = openRecords.length === 0;
+
+  const countBadge = byId('maintenance-count-badge');
+  countBadge.hidden = openRecords.length === 0;
+  countBadge.textContent = `${openRecords.length} thiết bị đang mở`;
+
+  byId('maintenance-list').innerHTML = openRecords.map(renderMaintenanceCard).join('')
+    || empty('Hiện không có thiết bị nào đang chờ hoặc đang bảo trì.');
+
+  renderBaoTriPage(allRecords);
+}
+
+function renderBaoTriPage(allRecords) {
+  byId('maintenance-filters').innerHTML = maintenanceFilterDefinitions.map(([key, label]) => {
+    const count = key === 'all'
+      ? allRecords.length
+      : allRecords.filter((record) => record.status === key).length;
+    const countText = key === 'all' || count > 0 ? ` (${count})` : '';
+    return `<button type="button" class="filter" data-maint-filter="${key}" aria-pressed="${maintenanceFilter === key}">${label}${countText}</button>`;
+  }).join('');
+
+  const q = normalize(maintenanceSearch);
+  const filtered = allRecords.filter((record) => {
+    if (maintenanceFilter !== 'all' && record.status !== maintenanceFilter) return false;
+    if (!q) return true;
+    return normalize(`${record.ticketCode ?? ''} ${record.unitCode} ${record.equipmentName} ${record.description} ${record.resolutionNote ?? ''}`).includes(q);
+  });
+
+  byId('bao-tri-list').innerHTML = filtered.map(renderMaintenanceCard).join('')
+    || empty('Chưa có phiếu bảo trì nào phù hợp bộ lọc.');
 }
 
 function renderNotifications() {
@@ -450,18 +687,32 @@ function renderDashboard() {
 }
 
 async function refresh() {
-  dashboard = await api('/dashboard');
+  const [nextDashboard, nextCatalog] = await Promise.all([
+    api('/dashboard'),
+    fetchCatalog(),
+  ]);
+  dashboard = nextDashboard;
+  catalogData = nextCatalog;
+  catalogQuery.page = nextCatalog.pagination.page;
   renderDashboard();
+}
+
+async function reloadCatalogOnly() {
+  catalogData = await fetchCatalog();
+  catalogQuery.page = catalogData.pagination.page;
+  renderEquipment();
+  syncBusyButtons();
 }
 
 function syncBusyButtons() {
   const controls = document.querySelectorAll(
-    '[data-role], [data-action], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-close-dialog], #check-overdue, #read-all, #add-loan-line, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
+    '[data-role], [data-action], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-open-units], [data-edit-equipment], [data-toggle-pause], [data-open-unit-history], [data-maint-start], [data-maint-progress], [data-maint-complete], [data-close-dialog], #add-equipment-btn, #new-maintenance-btn, #check-overdue, #read-all, #add-loan-line, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
   );
   for (const button of controls) button.disabled = busy;
   if (dashboard) {
     for (const button of document.querySelectorAll('[data-request]')) {
-      button.disabled = busy || !dashboard.equipment.find((item) => item.id === button.dataset.request)?.available;
+      const item = dashboard.equipment.find((equipment) => equipment.id === button.dataset.request);
+      button.disabled = busy || !item?.canBorrow;
     }
   }
 }
@@ -490,7 +741,7 @@ async function updateDashboardAfterChange(message) {
 }
 
 function renderDraftLines() {
-  const availableItems = dashboard.equipment.filter((item) => item.available > 0);
+  const availableItems = dashboard.equipment.filter((item) => item.canBorrow);
   byId('loan-lines-builder').innerHTML = draftLines.map((line, index) => {
     const selected = dashboard.equipment.find((item) => item.id === line.equipmentId) ?? availableItems[0];
     const maxQty = Math.max(1, selected?.available ?? 1);
@@ -763,26 +1014,542 @@ rolePicker.addEventListener('click', (event) => {
   const role = button.dataset.role;
   if (role === currentRole) return;
   perform(async () => {
-    const nextDashboard = await api('/dashboard', { role });
+    const [nextDashboard, nextCatalog] = await Promise.all([
+      api('/dashboard', { role }),
+      fetchCatalog(role),
+    ]);
     currentRole = role;
     loanFilter = 'all';
+    maintenanceFilter = 'all';
     localStorage.setItem('equipment-demo-role', role);
     dashboard = nextDashboard;
+    catalogData = nextCatalog;
+    if (role !== 'staff' && location.hash === '#bao-tri') {
+      location.hash = 'tong-quan';
+    }
     renderDashboard();
     notify(`Đang xem với vai trò ${roleLabels[role].toLowerCase()}.`);
   });
 });
 
+function openCatalogDialog(item = null) {
+  catalogForm.reset();
+  byId('catalog-form-error').hidden = true;
+  activeCatalogEditId = item ? item.id : null;
+
+  const isEdit = Boolean(item);
+  byId('catalog-dialog-title').textContent = isEdit ? `Chỉnh sửa loại thiết bị ${item.id}` : 'Thêm loại thiết bị mới';
+  byId('catalog-submit-btn').textContent = isEdit ? 'Lưu thay đổi' : 'Thêm vào danh mục';
+  byId('cat-initial-units-wrap').hidden = isEdit;
+
+  const idInput = byId('cat-id');
+  idInput.value = item?.id ?? '';
+  idInput.disabled = isEdit;
+  byId('cat-name').value = item?.name ?? '';
+  byId('cat-category').value = item?.category ?? 'imaging';
+  byId('cat-location').value = item?.storageLocation ?? '';
+  byId('cat-description').value = item?.description ?? '';
+  byId('cat-initial-units').value = '1';
+
+  const photoPreset = byId('cat-photo-preset');
+  const customWrap = byId('cat-custom-photo-wrap');
+  const customInput = byId('cat-photo-url');
+  if (item && !presetPhotoSet.has(item.photo)) {
+    photoPreset.value = 'custom';
+    customInput.value = item.photo;
+    customWrap.hidden = false;
+  } else {
+    photoPreset.value = item?.photo ?? 'camera';
+    customInput.value = '';
+    customWrap.hidden = true;
+  }
+
+  catalogDialog.showModal();
+  (isEdit ? byId('cat-name') : idInput).focus();
+}
+
+function renderUnitsDialogContent(detail) {
+  const paused = Boolean(detail.isBorrowingPaused);
+  byId('units-dialog-title').textContent = `${detail.name} (${detail.id})`;
+  byId('units-dialog-meta').innerHTML = `Nhóm: <strong>${categories[detail.category]}</strong> · Vị trí kho: <strong>${escapeHTML(detail.storageLocation || 'Chưa gắn')}</strong> · ${paused ? '<span class="badge soft">Tạm ngừng cho mượn</span>' : '<span class="badge good">Đang mở cho mượn</span>'}`;
+  byId('units-summary-bar').innerHTML = `<strong>Tổng hợp từ ${detail.totalUnits} thiết bị vật lý:</strong> ` +
+    `<strong>${detail.available}</strong> có sẵn · ` +
+    `<strong>${detail.reservedCount}</strong> giữ chỗ · ` +
+    `<strong>${detail.borrowedCount}</strong> đang mượn · ` +
+    `<strong>${detail.maintenanceCount}</strong> bảo trì · ` +
+    `<strong>${detail.retiredCount}</strong> ngừng sử dụng.`;
+
+  byId('units-list').innerHTML = (detail.units ?? []).map((unit) => {
+    const lockedByLoan = unit.status === 'reserved' || unit.status === 'borrowed';
+    const lockedByMaint = unit.status === 'maintenance' && Boolean(unit.openMaintenanceId);
+    const statusLocked = lockedByLoan || lockedByMaint;
+    const lockHint = lockedByLoan
+      ? 'Đang gắn với phiếu mượn — trạng thái tự cập nhật theo luồng bàn giao / nhận trả.'
+      : lockedByMaint
+        ? 'Đang có phiếu bảo trì mở — hãy xác nhận đưa về kho trong mục Bảo trì.'
+        : '';
+
+    const statusOptions = [
+      ['available', 'Có sẵn'],
+      ['maintenance', 'Đang bảo trì'],
+      ['retired', 'Ngừng sử dụng'],
+    ];
+    if (statusLocked && !statusOptions.some(([key]) => key === unit.status)) {
+      statusOptions.unshift([unit.status, unitStatusLabels[unit.status] ?? unit.status]);
+    }
+
+    return `<div class="inspection-card unit-manage-row" data-unit-code="${escapeHTML(unit.code)}">
+      <div class="inspection-header">
+        <div>
+          <strong><code>${escapeHTML(unit.code)}</code></strong>
+          <span class="badge ${unit.status === 'available' ? 'good' : unit.status === 'maintenance' ? 'attention' : 'soft'}">${unitStatusLabels[unit.status] ?? unit.status}</span>
+        </div>
+        <button type="button" class="button secondary small" data-open-unit-history="${escapeHTML(unit.code)}">${icon('history')} Lịch sử chiếc</button>
+      </div>
+      ${lockHint ? `<p class="inspection-sub">${lockHint}</p>` : ''}
+      <div class="unit-manage-controls">
+        <select data-unit-field="status" aria-label="Trạng thái ${escapeHTML(unit.code)}" ${statusLocked ? 'disabled' : ''}>
+          ${statusOptions.map(([key, label]) => `<option value="${key}" ${unit.status === key ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        <input type="text" data-unit-field="conditionNote" value="${escapeHTML(unit.conditionNote ?? '')}" maxlength="240" placeholder="Ghi chú tình trạng riêng của chiếc này" aria-label="Tình trạng ${escapeHTML(unit.code)}">
+        <button type="button" class="button primary small" data-save-unit="${escapeHTML(unit.code)}" ${busy ? 'disabled' : ''}>Lưu</button>
+      </div>
+    </div>`;
+  }).join('') || empty('Loại thiết bị này chưa có thiết bị vật lý nào. Hãy thêm chiếc đầu tiên ở biểu mẫu phía trên.');
+}
+
+async function openUnitsDialog(equipmentId) {
+  activeUnitsEquipmentId = equipmentId;
+  addUnitForm.reset();
+  byId('add-unit-error').hidden = true;
+  byId('units-dialog-error').hidden = true;
+
+  await perform(async () => {
+    const detail = await api(`/catalog/${encodeURIComponent(equipmentId)}`);
+    renderUnitsDialogContent(detail);
+    if (!unitsDialog.open) unitsDialog.showModal();
+  });
+}
+
+function renderUnitHistoryBody() {
+  if (!activeUnitHistory) return;
+  const { timeline, loans, maintenanceRecords } = activeUnitHistory;
+
+  for (const btn of byId('unit-history-tabs').querySelectorAll('[data-history-tab]')) {
+    btn.setAttribute('aria-pressed', btn.dataset.historyTab === activeHistoryTab ? 'true' : 'false');
+  }
+
+  const container = byId('unit-history-body');
+
+  if (activeHistoryTab === 'loans') {
+    container.innerHTML = loans.length
+      ? `<ol class="history-timeline">${loans.map((loan) => `<li class="timeline-item ${loan.itemStatus === 'returned_maintenance' ? 'damage' : ''}">
+          <div class="timeline-head">
+            <strong>Phiếu #${loan.loanId} · ${escapeHTML(loan.borrowerName)}</strong>
+            <time>${dateLabel(loan.handedOverAt ?? loan.loanCreatedAt)}</time>
+          </div>
+          <p>${escapeHTML(loan.purpose)}</p>
+          <p class="timeline-detail">
+            Trạng thái mục: <strong>${unitStatusLabels[loan.itemStatus] ?? loan.itemStatus}</strong>
+            ${loan.returnedAt ? ` · Trả lúc ${dateLabel(loan.returnedAt)}` : ''}
+            ${loan.returnNote ? ` · Ghi chú trả: ${escapeHTML(loan.returnNote)}` : ''}
+          </p>
+        </li>`).join('')}</ol>`
+      : empty('Thiết bị này chưa có lượt mượn nào.');
+    return;
+  }
+
+  if (activeHistoryTab === 'maintenance') {
+    container.innerHTML = maintenanceRecords.length
+      ? `<ol class="history-timeline">${maintenanceRecords.map((record) => `<li class="timeline-item ${record.status === 'resolved' ? 'resolved' : 'maintenance'}">
+          <div class="timeline-head">
+            <strong>${escapeHTML(record.ticketCode ?? `Bản ghi #${record.id}`)} · ${escapeHTML(issueTypeLabels[record.issueType] ?? record.issueType)}</strong>
+            <time>${dateLabel(record.reportedAt)}</time>
+          </div>
+          <p>${record.loanId ? `Ghi nhận từ phiếu #${record.loanId} (${escapeHTML(record.borrowerName ?? '')}) · ` : 'Bảo trì tại kho · '}Báo cáo bởi ${escapeHTML(record.reportedByName)}</p>
+          <p class="timeline-detail"><strong>Mô tả sự cố:</strong> ${escapeHTML(record.description)}</p>
+          ${record.resolutionNote ? `<p class="timeline-detail"><strong>Nội dung xử lý:</strong> ${escapeHTML(record.resolutionNote)}</p>` : ''}
+          <p>Trạng thái: <strong>${maintenanceStatusLabels[record.status] ?? record.status}</strong>${record.resolvedAt ? ` · Hoàn tất lúc ${dateLabel(record.resolvedAt)} (${record.outcome === 'retired' ? 'Ngừng sử dụng' : 'Đưa về kho +1'})` : ''}</p>
+        </li>`).join('')}</ol>`
+      : empty('Thiết bị này chưa có ghi nhận hỏng hay lần bảo trì nào.');
+    return;
+  }
+
+  container.innerHTML = timeline.length
+    ? `<ol class="history-timeline">${timeline.map((entry) => {
+        const cls = entry.kind === 'damage_reported'
+          ? 'damage'
+          : entry.kind === 'maintenance_resolved'
+            ? 'resolved'
+            : entry.kind === 'maintenance_started' ? 'maintenance' : '';
+        return `<li class="timeline-item ${cls}">
+          <div class="timeline-head">
+            <strong>${escapeHTML(entry.title)}</strong>
+            <time>${dateLabel(entry.occurredAt)}</time>
+          </div>
+          <p>Thực hiện: ${escapeHTML(entry.actor)} · ${escapeHTML(entry.summary)}</p>
+          ${entry.detail ? `<p class="timeline-detail">${escapeHTML(entry.detail)}</p>` : ''}
+        </li>`;
+      }).join('')}</ol>`
+    : empty('Chưa có sự kiện lịch sử nào cho mã thiết bị này.');
+}
+
+async function openUnitHistoryDialog(unitCode) {
+  if (currentRole !== 'staff') return;
+  await perform(async () => {
+    const history = await api(`/units/${encodeURIComponent(unitCode)}/history`);
+    activeUnitHistory = history;
+    activeHistoryTab = 'all';
+
+    const { unit, stats } = history;
+    byId('unit-history-title').textContent = `Chi tiết & lịch sử thiết bị ${unit.code}`;
+    byId('unit-history-header').innerHTML = `<strong>${escapeHTML(unit.equipmentName)}</strong> (${escapeHTML(unit.equipmentId)}) · Vị trí: <strong>${escapeHTML(unit.storageLocation || 'Chưa gắn')}</strong> · Trạng thái: <span class="badge ${unit.status === 'available' ? 'good' : unit.status === 'maintenance' ? 'attention' : 'soft'}">${unitStatusLabels[unit.status] ?? unit.status}</span>${unit.conditionNote ? `<br>Tình trạng hiện tại: ${escapeHTML(unit.conditionNote)}` : ''}`;
+    byId('unit-history-stats').innerHTML = `
+      <div class="history-stat"><strong>${stats.loanCount}</strong><small>Lượt mượn</small></div>
+      <div class="history-stat"><strong>${stats.damageReportCount}</strong><small>Ghi nhận hỏng</small></div>
+      <div class="history-stat"><strong>${stats.maintenanceCount}</strong><small>Phiếu bảo trì</small></div>
+      <div class="history-stat"><strong>${stats.completedMaintenanceCount}</strong><small>Đã đưa về kho / xong</small></div>
+    `;
+    renderUnitHistoryBody();
+    unitHistoryDialog.showModal();
+  });
+}
+
+async function openMaintenanceDialog(mode, record = null) {
+  activeMaintenanceModal = { mode, record };
+  maintenanceForm.reset();
+  byId('maintenance-form-error').hidden = true;
+
+  const createFields = byId('maint-create-fields');
+  const outcomeWrap = byId('maint-outcome-wrap');
+  const callout = byId('maintenance-dialog-callout');
+  const resolutionLabel = byId('maint-resolution-label');
+  const resolutionInput = byId('maint-resolution');
+  const submitBtn = byId('maintenance-submit-btn');
+
+  createFields.hidden = mode !== 'create';
+  outcomeWrap.hidden = mode !== 'complete';
+  callout.hidden = true;
+
+  if (mode === 'create') {
+    byId('maintenance-dialog-title').textContent = 'Lập phiếu bảo trì chủ động';
+    byId('maintenance-dialog-meta').textContent = 'Chọn một thiết bị vật lý đang có sẵn tại kho để đưa vào kiểm tra / bảo trì.';
+    resolutionLabel.textContent = 'Ghi chú kế hoạch xử lý (tùy chọn)';
+    resolutionInput.required = false;
+    byId('maint-description').required = true;
+    submitBtn.textContent = 'Lập phiếu bảo trì';
+
+    await perform(async () => {
+      const fullCatalog = await api('/catalog?page=1&pageSize=50');
+      const eligibleUnits = [];
+      for (const eq of fullCatalog.items) {
+        for (const unit of eq.units ?? []) {
+          if ((unit.status === 'available' || unit.status === 'maintenance') && !unit.openMaintenanceId) {
+            eligibleUnits.push({ ...unit, equipmentName: eq.name });
+          }
+        }
+      }
+      if (!eligibleUnits.length) {
+        notify('Không có thiết bị khả dụng nào cần lập phiếu bảo trì chủ động.', true);
+        return;
+      }
+      byId('maint-unit-select').innerHTML = eligibleUnits.map((unit) =>
+        `<option value="${escapeHTML(unit.code)}">${escapeHTML(unit.code)} — ${escapeHTML(unit.equipmentName)} (${unitStatusLabels[unit.status]})</option>`
+      ).join('');
+      maintenanceDialog.showModal();
+      byId('maint-description').focus();
+    });
+    return;
+  }
+
+  byId('maint-description').required = false;
+  byId('maintenance-dialog-meta').innerHTML = `Thiết bị <strong><code>${escapeHTML(record.unitCode)}</code></strong> · ${escapeHTML(record.equipmentName)} · Sự cố: <strong>${escapeHTML(issueTypeLabels[record.issueType] ?? record.issueType)}</strong><br>Mô tả ghi nhận: ${escapeHTML(record.description)}`;
+  resolutionInput.value = record.resolutionNote ?? '';
+
+  if (mode === 'start') {
+    byId('maintenance-dialog-title').textContent = 'Lập phiếu bảo trì từ ghi nhận hỏng';
+    resolutionLabel.textContent = 'Ghi chú kiểm tra / hướng xử lý ban đầu (tùy chọn)';
+    resolutionInput.required = false;
+    callout.hidden = false;
+    callout.innerHTML = 'Xác nhận tiếp nhận thiết bị hỏng và cấp mã phiếu bảo trì (<code>BT-xxxx</code>) để theo dõi quá trình xử lý.';
+    submitBtn.textContent = 'Lập phiếu bảo trì';
+  } else if (mode === 'progress') {
+    byId('maintenance-dialog-title').textContent = `Ghi nội dung xử lý (${record.ticketCode ?? `#${record.id}`})`;
+    resolutionLabel.textContent = 'Nội dung xử lý bảo trì';
+    resolutionInput.required = true;
+    submitBtn.textContent = 'Lưu nội dung xử lý';
+  } else if (mode === 'complete') {
+    byId('maintenance-dialog-title').textContent = `Xác nhận đưa thiết bị về kho (${record.ticketCode ?? `#${record.id}`})`;
+    resolutionLabel.textContent = 'Nội dung xử lý đã thực hiện (bắt buộc)';
+    resolutionInput.required = true;
+    byId('maint-outcome').value = 'returned_to_stock';
+    byId('maint-unit-condition').value = '';
+    callout.hidden = false;
+    callout.innerHTML = '<strong>Xác nhận đưa về kho:</strong> Khi hoàn tất bảo trì, thiết bị sẽ chuyển từ <strong>Đang bảo trì</strong> về <strong>Có sẵn</strong>, làm tồn khả dụng tăng đúng <strong>+1 chiếc</strong> và lưu vĩnh viễn vào lịch sử của thiết bị.';
+    submitBtn.textContent = 'Xác nhận hoàn tất bảo trì';
+  }
+
+  maintenanceDialog.showModal();
+  resolutionInput.focus();
+}
+
 byId('browse-catalog').addEventListener('click', () => {
   byId('catalog-heading').focus({ preventScroll: true });
   byId('catalog').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
 });
-byId('search').addEventListener('input', renderEquipment);
+
+byId('search').addEventListener('input', (event) => {
+  catalogQuery.q = event.target.value;
+  catalogQuery.page = 1;
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    reloadCatalogOnly().catch((error) => notify(error.message, true));
+  }, 180);
+});
+
 byId('categories').addEventListener('click', (event) => {
   const button = event.target.closest('[data-category]');
   if (!button) return;
-  category = button.dataset.category;
-  renderEquipment();
+  catalogQuery.category = button.dataset.category;
+  catalogQuery.page = 1;
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('filter-unit-status').addEventListener('change', (event) => {
+  catalogQuery.unitStatus = event.target.value;
+  catalogQuery.page = 1;
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('filter-availability').addEventListener('change', (event) => {
+  catalogQuery.availability = event.target.value;
+  catalogQuery.page = 1;
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('filter-page-size').addEventListener('change', (event) => {
+  catalogQuery.pageSize = Number(event.target.value) || 4;
+  catalogQuery.page = 1;
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('reset-catalog-filters').addEventListener('click', () => {
+  catalogQuery = { ...catalogQuery, q: '', category: 'all', unitStatus: 'all', availability: 'all', page: 1 };
+  byId('search').value = '';
+  byId('filter-unit-status').value = 'all';
+  byId('filter-availability').value = 'all';
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('catalog-pagination').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-catalog-page]');
+  if (!button || button.disabled) return;
+  catalogQuery.page = Number(button.dataset.catalogPage);
+  reloadCatalogOnly().catch((error) => notify(error.message, true));
+});
+
+byId('add-equipment-btn').addEventListener('click', () => openCatalogDialog(null));
+
+byId('cat-photo-preset').addEventListener('change', (event) => {
+  const isCustom = event.target.value === 'custom';
+  byId('cat-custom-photo-wrap').hidden = !isCustom;
+  if (isCustom) byId('cat-photo-url').focus();
+});
+
+catalogForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const error = byId('catalog-form-error');
+  error.hidden = true;
+
+  const photoPreset = byId('cat-photo-preset').value;
+  const photo = photoPreset === 'custom' ? byId('cat-photo-url').value.trim() : photoPreset;
+
+  const payload = {
+    name: byId('cat-name').value,
+    category: byId('cat-category').value,
+    storageLocation: byId('cat-location').value,
+    photo,
+    description: byId('cat-description').value,
+  };
+
+  perform(async () => {
+    if (activeCatalogEditId) {
+      await api(`/catalog/${encodeURIComponent(activeCatalogEditId)}`, { method: 'PATCH', payload });
+      catalogDialog.close();
+      await updateDashboardAfterChange(`Đã cập nhật loại thiết bị ${activeCatalogEditId}.`);
+    } else {
+      const idValue = byId('cat-id').value.trim();
+      if (idValue) payload.id = idValue;
+      payload.initialUnits = Number(byId('cat-initial-units').value || 0);
+      const created = await api('/catalog', { method: 'POST', payload });
+      catalogDialog.close();
+      await updateDashboardAfterChange(`Đã thêm ${created.name} (${created.id}) vào danh mục.`);
+    }
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+addUnitForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeUnitsEquipmentId) return;
+  const error = byId('add-unit-error');
+  error.hidden = true;
+
+  const payload = {
+    code: byId('new-unit-code').value.trim() || undefined,
+    status: byId('new-unit-status').value,
+    conditionNote: byId('new-unit-note').value,
+  };
+
+  perform(async () => {
+    const result = await api(`/catalog/${encodeURIComponent(activeUnitsEquipmentId)}/units`, {
+      method: 'POST',
+      payload,
+    });
+    addUnitForm.reset();
+    const detail = await api(`/catalog/${encodeURIComponent(activeUnitsEquipmentId)}`);
+    renderUnitsDialogContent(detail);
+    await updateDashboardAfterChange(`Đã thêm thiết bị vật lý ${result.unit.code}.`);
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+byId('units-list').addEventListener('click', (event) => {
+  const saveBtn = event.target.closest('[data-save-unit]');
+  if (!saveBtn || busy) return;
+  const unitCode = saveBtn.dataset.saveUnit;
+  const row = saveBtn.closest('[data-unit-code]');
+  const error = byId('units-dialog-error');
+  error.hidden = true;
+
+  const payload = {
+    status: row.querySelector('[data-unit-field="status"]').value,
+    conditionNote: row.querySelector('[data-unit-field="conditionNote"]').value,
+  };
+
+  perform(async () => {
+    await api(`/units/${encodeURIComponent(unitCode)}`, { method: 'PATCH', payload });
+    const detail = await api(`/catalog/${encodeURIComponent(activeUnitsEquipmentId)}`);
+    renderUnitsDialogContent(detail);
+    await updateDashboardAfterChange(`Đã cập nhật thiết bị ${unitCode}.`);
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+byId('unit-history-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-history-tab]');
+  if (!tab) return;
+  activeHistoryTab = tab.dataset.historyTab;
+  renderUnitHistoryBody();
+});
+
+byId('maintenance-filters').addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-maint-filter]');
+  if (!btn) return;
+  maintenanceFilter = btn.dataset.maintFilter;
+  renderBaoTriPage(dashboard?.maintenance ?? []);
+});
+
+byId('maintenance-search').addEventListener('input', (event) => {
+  maintenanceSearch = event.target.value;
+  renderBaoTriPage(dashboard?.maintenance ?? []);
+});
+
+byId('new-maintenance-btn').addEventListener('click', () => openMaintenanceDialog('create'));
+
+function handleMaintenanceListClick(event) {
+  const startBtn = event.target.closest('[data-maint-start]');
+  if (startBtn) {
+    const record = (dashboard?.maintenance ?? []).find((item) => item.id === Number(startBtn.dataset.maintStart));
+    if (record) openMaintenanceDialog('start', record);
+    return;
+  }
+
+  const progressBtn = event.target.closest('[data-maint-progress]');
+  if (progressBtn) {
+    const record = (dashboard?.maintenance ?? []).find((item) => item.id === Number(progressBtn.dataset.maintProgress));
+    if (record) openMaintenanceDialog('progress', record);
+    return;
+  }
+
+  const completeBtn = event.target.closest('[data-maint-complete]');
+  if (completeBtn) {
+    const record = (dashboard?.maintenance ?? []).find((item) => item.id === Number(completeBtn.dataset.maintComplete));
+    if (record) openMaintenanceDialog('complete', record);
+  }
+}
+
+byId('maintenance-list').addEventListener('click', handleMaintenanceListClick);
+byId('bao-tri-list').addEventListener('click', handleMaintenanceListClick);
+
+maintenanceForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeMaintenanceModal) return;
+  const error = byId('maintenance-form-error');
+  error.hidden = true;
+
+  const { mode, record } = activeMaintenanceModal;
+
+  perform(async () => {
+    if (mode === 'create') {
+      const result = await api('/maintenance', {
+        method: 'POST',
+        payload: {
+          unitCode: byId('maint-unit-select').value,
+          issueType: byId('maint-issue-type').value,
+          description: byId('maint-description').value,
+          resolutionNote: byId('maint-resolution').value,
+        },
+      });
+      maintenanceDialog.close();
+      await updateDashboardAfterChange(`Đã lập phiếu bảo trì ${result.maintenance.ticketCode} cho ${result.unit.code}.`);
+    } else if (mode === 'start') {
+      const result = await api(`/maintenance/${record.id}/start`, {
+        method: 'POST',
+        payload: { resolutionNote: byId('maint-resolution').value },
+      });
+      maintenanceDialog.close();
+      await updateDashboardAfterChange(`Đã lập phiếu bảo trì ${result.maintenance.ticketCode} cho ${result.unit.code}.`);
+    } else if (mode === 'progress') {
+      const result = await api(`/maintenance/${record.id}`, {
+        method: 'PATCH',
+        payload: { resolutionNote: byId('maint-resolution').value },
+      });
+      maintenanceDialog.close();
+      await updateDashboardAfterChange(`Đã lưu nội dung xử lý cho phiếu ${result.maintenance.ticketCode}.`);
+    } else if (mode === 'complete') {
+      const outcome = byId('maint-outcome').value;
+      const result = await api(`/maintenance/${record.id}/complete`, {
+        method: 'POST',
+        payload: {
+          resolutionNote: byId('maint-resolution').value,
+          outcome,
+          conditionNote: byId('maint-unit-condition').value,
+        },
+      });
+      maintenanceDialog.close();
+      const msg = outcome === 'returned_to_stock'
+        ? `Đã hoàn tất ${result.maintenance.ticketCode} và đưa ${result.unit.code} về kho (tồn khả dụng: ${result.equipment.available}).`
+        : `Đã hoàn tất ${result.maintenance.ticketCode} và chuyển ${result.unit.code} sang ngừng sử dụng.`;
+      await updateDashboardAfterChange(msg);
+    }
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+document.addEventListener('click', (event) => {
+  const historyBtn = event.target.closest('[data-open-unit-history]');
+  if (historyBtn && !busy && currentRole === 'staff') {
+    openUnitHistoryDialog(historyBtn.dataset.openUnitHistory);
+  }
 });
 
 byId('loan-filters').addEventListener('click', (event) => {
@@ -793,14 +1560,44 @@ byId('loan-filters').addEventListener('click', (event) => {
 });
 
 byId('equipment-list').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-request]');
-  if (!button || busy) return;
-  const item = dashboard.equipment.find((equipment) => equipment.id === button.dataset.request);
-  if (item?.available) openLoanDialog(item);
+  const requestBtn = event.target.closest('[data-request]');
+  if (requestBtn && !busy) {
+    const item = dashboard.equipment.find((equipment) => equipment.id === requestBtn.dataset.request);
+    if (item?.canBorrow) openLoanDialog(item);
+    return;
+  }
+
+  const unitsBtn = event.target.closest('[data-open-units]');
+  if (unitsBtn && !busy) {
+    openUnitsDialog(unitsBtn.dataset.openUnits);
+    return;
+  }
+
+  const editBtn = event.target.closest('[data-edit-equipment]');
+  if (editBtn && !busy) {
+    const item = (catalogData?.items ?? dashboard.equipment).find((equipment) => equipment.id === editBtn.dataset.editEquipment);
+    if (item) openCatalogDialog(item);
+    return;
+  }
+
+  const pauseBtn = event.target.closest('[data-toggle-pause]');
+  if (pauseBtn && !busy) {
+    const equipmentId = pauseBtn.dataset.togglePause;
+    const paused = pauseBtn.dataset.nextPaused === 'true';
+    perform(async () => {
+      await api(`/catalog/${encodeURIComponent(equipmentId)}/borrowing-status`, {
+        method: 'POST',
+        payload: { paused },
+      });
+      await updateDashboardAfterChange(
+        paused ? `Đã tạm ngừng cho mượn loại thiết bị ${equipmentId}.` : `Đã mở lại cho mượn loại thiết bị ${equipmentId}.`
+      );
+    });
+  }
 });
 
 byId('add-loan-line').addEventListener('click', () => {
-  const availableItems = dashboard.equipment.filter((item) => item.available > 0);
+  const availableItems = dashboard.equipment.filter((item) => item.canBorrow);
   if (!availableItems.length) return;
   const usedIds = new Set(draftLines.map((line) => line.equipmentId));
   const next = availableItems.find((item) => !usedIds.has(item.id)) ?? availableItems[0];
