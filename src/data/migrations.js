@@ -35,6 +35,44 @@ function tableColumns(database, tableName) {
   return new Set(database.prepare(`PRAGMA table_info(${tableName})`).all().map((column) => column.name));
 }
 
+export function relaxLegacyEquipmentQuantityCheck(database) {
+  const row = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'equipment'").get();
+  if (!row?.sql || !/CHECK\s*\(\s*quantity\s*>\s*0\s*\)/i.test(row.sql)) return;
+
+  const columns = tableColumns(database, 'equipment');
+  const locationExpr = columns.has('storage_location') ? "COALESCE(storage_location, '')" : "''";
+  const pausedExpr = columns.has('is_borrowing_paused') ? 'COALESCE(is_borrowing_paused, 0)' : '0';
+
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.exec(`
+      CREATE TABLE equipment_v2 (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL CHECK (category IN ('imaging', 'audio', 'accessories', 'storage')),
+        description TEXT NOT NULL,
+        photo TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity >= 0),
+        storage_location TEXT NOT NULL DEFAULT '',
+        is_borrowing_paused INTEGER NOT NULL DEFAULT 0 CHECK (is_borrowing_paused IN (0, 1))
+      ) STRICT;
+
+      INSERT INTO equipment_v2 (
+        id, name, category, description, photo, quantity, storage_location, is_borrowing_paused
+      )
+      SELECT id, name, category, description, photo, quantity, ${locationExpr}, ${pausedExpr}
+      FROM equipment;
+
+      DROP TABLE equipment;
+      ALTER TABLE equipment_v2 RENAME TO equipment;
+    `);
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function migrateEquipmentCatalogColumns(database) {
   const columns = tableColumns(database, 'equipment');
   if (!columns.has('storage_location')) {

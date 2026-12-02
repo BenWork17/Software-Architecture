@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { importChuongLoanTables, migrateDatabase, stageChuongLoanTables } from './migrations.js';
+import {
+  importChuongLoanTables,
+  migrateDatabase,
+  relaxLegacyEquipmentQuantityCheck,
+  stageChuongLoanTables,
+} from './migrations.js';
 import { seedDatabase } from './seed.js';
 
 const equipmentQuery = `
@@ -41,7 +46,9 @@ export class SqliteRepository {
 
   constructor(filename) {
     this.#database = new DatabaseSync(filename);
-    this.#database.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+    this.#database.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+    relaxLegacyEquipmentQuantityCheck(this.#database);
+    this.#database.exec('PRAGMA foreign_keys = ON;');
     this.transaction(() => {
       const hasPreviousTables = stageChuongLoanTables(this.#database);
       this.#database.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));

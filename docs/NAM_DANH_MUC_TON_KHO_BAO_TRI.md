@@ -52,11 +52,11 @@ flowchart LR
 
 | Phương thức & Đường dẫn | Quyền | Mô tả |
 | --- | --- | --- |
-| `GET /api/catalog?q=&category=&unitStatus=&availability=&page=1&pageSize=4` | `student`, `staff` | Tra cứu danh mục theo tên, mã loại hoặc mã từng chiếc; lọc nhóm, tình trạng chiếc, khả dụng và phân trang kèm `summary`. |
-| `GET /api/catalog/:id` | `student`, `staff` | Chi tiết loại thiết bị cùng toàn bộ danh sách thiết bị vật lý và tổng hợp 5 trạng thái. |
-| `GET /api/units/:codeOrId/history` | `staff` | Chi tiết và dòng thời gian lịch sử từng chiếc (lượt mượn, lần ghi nhận hỏng, phiếu bảo trì, cập nhật kho). |
-| `GET /api/maintenance?status=&q=` | `staff` | Danh sách thiết bị hỏng do Bảo ghi nhận và các phiếu bảo trì (`all`, `open`, `pending`, `in_progress`, `resolved`). |
-| `GET /api/maintenance/:id` | `staff` | Chi tiết một phiếu bảo trì. |
+| `GET /api/catalog?q=&category=&unitStatus=&availability=&page=1&pageSize=4` | `student`, `staff`, `admin` | Tra cứu danh mục theo tên, mã loại hoặc mã từng chiếc; lọc nhóm, tình trạng chiếc, khả dụng và phân trang kèm `summary`. |
+| `GET /api/catalog/:id` | `student`, `staff`, `admin` | Chi tiết loại thiết bị cùng toàn bộ danh sách thiết bị vật lý và tổng hợp 5 trạng thái. |
+| `GET /api/units/:codeOrId/history` | `staff`, `admin` | Chi tiết và dòng thời gian lịch sử từng chiếc (lượt mượn, lần ghi nhận hỏng, phiếu bảo trì, cập nhật kho). |
+| `GET /api/maintenance?status=&q=` | `staff`, `admin` | Danh sách thiết bị hỏng do Bảo ghi nhận và các phiếu bảo trì (`all`, `open`, `pending`, `in_progress`, `resolved`). |
+| `GET /api/maintenance/:id` | `staff`, `admin` | Chi tiết một phiếu bảo trì. |
 
 ### Nhánh Ghi (CQRS Commands — Thủ kho)
 

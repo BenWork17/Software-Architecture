@@ -41,6 +41,7 @@ Chạy `npm.cmd test` để kiểm tra phân quyền, duyệt đồng thời, ho
 | `src/presentation/` | Định tuyến HTTP, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
 | `src/application/` | Điều phối nghiệp vụ mượn và trả |
 | `src/domain/` | State, Strategy và Observer |
+| `src/inventory/` | Phân hệ Danh mục, tồn kho và bảo trì theo kiến trúc CQRS (Nam) |
 | `src/data/` | Lược đồ, migration, dữ liệu mẫu, truy vấn và giao dịch SQLite |
 | `docs/` | Tài liệu kỹ thuật từng phân hệ |
 | `test/` | Kiểm thử đơn vị và tích hợp HTTP bằng `node:test` |

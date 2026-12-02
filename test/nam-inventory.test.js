@@ -241,7 +241,7 @@ describe('CQRS — Quản lý thiết bị vật lý, 5 trạng thái & migratio
       const legacyDb = new DatabaseSync(dbPath);
       legacyDb.exec(`
         CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL) STRICT;
-        CREATE TABLE equipment (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL, photo TEXT NOT NULL, quantity INTEGER NOT NULL) STRICT;
+        CREATE TABLE equipment (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL, photo TEXT NOT NULL, quantity INTEGER NOT NULL CHECK (quantity > 0)) STRICT;
         CREATE TABLE loans (id INTEGER PRIMARY KEY, equipment_id TEXT NOT NULL, borrower_id TEXT NOT NULL, purpose TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, due_at TEXT) STRICT;
         CREATE TABLE notifications (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, loan_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT, UNIQUE (loan_id, type)) STRICT;
 
@@ -262,6 +262,23 @@ describe('CQRS — Quản lý thiết bị vật lý, 5 trạng thái & migratio
           detail.units.map((unit) => unit.code),
           ['CAM-001', 'CAM-002', 'CAM-003']
         );
+
+        // Đảm bảo DB nâng cấp từ CHECK (quantity > 0) vẫn tạo được loại mới chưa nhập chiếc (initialUnits = 0)
+        const emptyCatalog = inventory.commandBus.dispatch(
+          COMMANDS.CREATE_EQUIPMENT,
+          {
+            id: 'TB-050',
+            name: 'Đèn quay dự kiến nhập',
+            category: 'accessories',
+            description: 'Tạo danh mục trước khi nhập thiết bị vật lý.',
+            photo: 'gimbal',
+            storageLocation: 'Kệ chờ D5',
+            initialUnits: 0,
+          },
+          { user: repository.getDemoUser('staff') }
+        );
+        assert.equal(emptyCatalog.totalUnits, 0);
+        assert.equal(emptyCatalog.available, 0);
       } finally {
         repository.close();
       }
