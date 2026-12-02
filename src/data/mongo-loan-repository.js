@@ -703,19 +703,26 @@ export class MongoLoanRepository {
   }
 
   async createEquipmentCatalog({ id, name, category, description, photo, storageLocation, isBorrowingPaused, initialUnits }) {
-    await this.#cols.equipment.insertOne(
-      {
-        _id: id,
-        name,
-        category,
-        description,
-        photo,
-        quantity: initialUnits,
-        storageLocation: storageLocation ?? '',
-        isBorrowingPaused: Boolean(isBorrowingPaused),
-      },
-      this.#opts()
-    );
+    try {
+      await this.#cols.equipment.insertOne(
+        {
+          _id: id,
+          name,
+          category,
+          description,
+          photo,
+          quantity: initialUnits,
+          storageLocation: storageLocation ?? '',
+          isBorrowingPaused: Boolean(isBorrowingPaused),
+        },
+        this.#opts()
+      );
+    } catch (error) {
+      if (error?.code === 11000) {
+        throw new AppError(409, `Mã loại thiết bị ${id} đã tồn tại trong danh mục.`);
+      }
+      throw error;
+    }
   }
 
   async updateEquipmentCatalog(id, { name, category, description, photo, storageLocation }) {
@@ -802,17 +809,24 @@ export class MongoLoanRepository {
 
   async insertEquipmentUnit({ code, equipmentId, status, conditionNote, updatedAt }) {
     const id = await this.#nextId('equipment_units');
-    await this.#cols.units.insertOne(
-      {
-        _id: id,
-        code,
-        equipmentId,
-        status,
-        conditionNote: conditionNote ?? '',
-        updatedAt,
-      },
-      this.#opts()
-    );
+    try {
+      await this.#cols.units.insertOne(
+        {
+          _id: id,
+          code,
+          equipmentId,
+          status,
+          conditionNote: conditionNote ?? '',
+          updatedAt,
+        },
+        this.#opts()
+      );
+    } catch (error) {
+      if (error?.code === 11000) {
+        throw new AppError(409, `Mã thiết bị vật lý ${code} đã tồn tại trong kho.`);
+      }
+      throw error;
+    }
     const total = await this.#cols.units.countDocuments({ equipmentId }, this.#opts());
     await this.#cols.equipment.updateOne({ _id: equipmentId }, { $set: { quantity: total } }, this.#opts());
     return { id, code };

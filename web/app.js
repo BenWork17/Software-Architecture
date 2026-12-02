@@ -1691,6 +1691,20 @@ async function openUnitHistoryDialog(unitCode) {
   });
 }
 
+function updateMaintenanceOutcomeCallout() {
+  const callout = byId('maintenance-dialog-callout');
+  if (activeMaintenanceModal?.mode !== 'complete') return;
+  const outcome = byId('maint-outcome').value;
+  callout.hidden = false;
+  if (outcome === 'retired') {
+    callout.innerHTML = '<strong>Xác nhận ngừng sử dụng:</strong> Thiết bị sẽ chuyển từ <strong>Đang bảo trì</strong> sang <strong>Ngừng sử dụng</strong> (không cộng lại tồn khả dụng) và lưu vĩnh viễn vào lịch sử của thiết bị.';
+  } else {
+    callout.innerHTML = '<strong>Xác nhận đưa về kho:</strong> Khi hoàn tất bảo trì, thiết bị sẽ chuyển từ <strong>Đang bảo trì</strong> về <strong>Có sẵn</strong>, làm tồn khả dụng tăng đúng <strong>+1 chiếc</strong> và lưu vĩnh viễn vào lịch sử của thiết bị.';
+  }
+}
+
+byId('maint-outcome').addEventListener('change', updateMaintenanceOutcomeCallout);
+
 async function openMaintenanceDialog(mode, record = null) {
   activeMaintenanceModal = { mode, record };
   maintenanceForm.reset();
@@ -1760,8 +1774,7 @@ async function openMaintenanceDialog(mode, record = null) {
     resolutionInput.required = true;
     byId('maint-outcome').value = 'returned_to_stock';
     byId('maint-unit-condition').value = '';
-    callout.hidden = false;
-    callout.innerHTML = '<strong>Xác nhận đưa về kho:</strong> Khi hoàn tất bảo trì, thiết bị sẽ chuyển từ <strong>Đang bảo trì</strong> về <strong>Có sẵn</strong>, làm tồn khả dụng tăng đúng <strong>+1 chiếc</strong> và lưu vĩnh viễn vào lịch sử của thiết bị.';
+    updateMaintenanceOutcomeCallout();
     submitBtn.textContent = 'Xác nhận hoàn tất bảo trì';
   }
 

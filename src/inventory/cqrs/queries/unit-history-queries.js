@@ -122,7 +122,20 @@ export function registerUnitHistoryQueries(queryBus, repository) {
       });
     }
 
-    timeline.sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt));
+    const kindPriority = {
+      maintenance_resolved: 6,
+      maintenance_started: 5,
+      damage_reported: 4,
+      loan_return: 3,
+      loan_handover: 2,
+      loan_reserved: 1,
+      status_changed: 0,
+    };
+    timeline.sort((left, right) => {
+      const timeDiff = Date.parse(right.occurredAt) - Date.parse(left.occurredAt);
+      if (timeDiff !== 0) return timeDiff;
+      return (kindPriority[right.kind] ?? 0) - (kindPriority[left.kind] ?? 0);
+    });
 
     return {
       unit,
