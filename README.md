@@ -1,6 +1,6 @@
 # Kho Thiết Bị
 
-Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả](SPEC.md) để đọc quy tắc nghiệp vụ, sơ đồ phân lớp, sơ đồ trạng thái và hợp đồng API.
+Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md) và [tài liệu phân hệ bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md) để đọc quy tắc nghiệp vụ, lược đồ dữ liệu và hợp đồng API.
 
 ## Chạy trên máy
 
@@ -8,6 +8,7 @@ Yêu cầu Node.js từ 22.13 trở lên. Dự án dùng các module có sẵn c
 
 ```powershell
 npm.cmd start
+npm.cmd test
 ```
 
 Mở [Kho Thiết Bị](http://127.0.0.1:4173). Dữ liệu mẫu được tạo khi khởi động lần đầu. SQLite lưu dữ liệu vào `data/equipment.sqlite`. Dùng `npm.cmd run dev` nếu muốn tự khởi động lại máy chủ khi sửa mã nguồn.
@@ -32,7 +33,9 @@ Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước k
 | `src/presentation/` | Định tuyến HTTP, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
 | `src/application/` | Điều phối nghiệp vụ mượn và trả |
 | `src/domain/` | State, Strategy và Observer |
-| `src/data/` | Lược đồ, dữ liệu mẫu, truy vấn và giao dịch SQLite |
+| `src/data/` | Lược đồ, migration, dữ liệu mẫu, truy vấn và giao dịch SQLite |
+| `docs/` | Tài liệu kỹ thuật từng phân hệ |
+| `test/` | Kiểm thử đơn vị và tích hợp HTTP bằng `node:test` |
 
 ## Ảnh minh họa
 

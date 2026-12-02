@@ -39,12 +39,12 @@ Nhóm mở rộng bộ khung thành hệ thống quản lý kho theo từng thi�
 
 ## Bảo — Bàn giao, gia hạn và nhận trả
 
-- [ ] **Xác nhận bàn giao.** Hiển thị các mã thiết bị đã giữ. Thủ kho kiểm tra phụ kiện và ghi tình trạng trước khi giao. Sau xác nhận, phiếu chuyển sang đang mượn.
-- [ ] **Tính hạn trả bằng Strategy.** Áp dụng hạn 3 ngày cho thiết bị ghi hình và âm thanh, 7 ngày cho phụ kiện và lưu trữ. Với phiếu có nhiều nhóm, lấy hạn ngắn nhất trong các thiết bị trên phiếu, tính từ lúc bàn giao.
-- [ ] **Xử lý yêu cầu gia hạn.** Sinh viên gửi lý do trước hạn. Thủ kho duyệt hoặc từ chối. Quy tắc đề xuất là mỗi phiếu được gia hạn tối đa một lần.
-- [ ] **Nhận trả theo từng thiết bị.** Thủ kho xác nhận mã chiếc đã nhận, phụ kiện đủ hay thiếu và tình trạng khi trả. Phiếu hoàn tất khi mọi chiếc trên phiếu đã được xử lý.
-- [ ] **Xử lý thiết bị hỏng hoặc thiếu phụ kiện.** Chiếc trả đủ và hoạt động tốt trở về trạng thái có sẵn. Chiếc hỏng hoặc thiếu phụ kiện chuyển sang bảo trì để Nam tiếp tục xử lý.
-- [ ] **Cập nhật màn hình theo dõi hạn trả.** Hiển thị hạn hiện tại, kết quả gia hạn và nhãn quá hạn cho phiếu còn thiết bị chưa trả.
+- [x] **Xác nhận bàn giao.** Hiển thị các mã thiết bị đã giữ. Thủ kho kiểm tra phụ kiện và ghi tình trạng trước khi giao. Sau xác nhận, phiếu chuyển sang đang mượn.
+- [x] **Tính hạn trả bằng Strategy.** Áp dụng hạn 3 ngày cho thiết bị ghi hình và âm thanh, 7 ngày cho phụ kiện và lưu trữ. Với phiếu có nhiều nhóm, lấy hạn ngắn nhất trong các thiết bị trên phiếu, tính từ lúc bàn giao.
+- [x] **Xử lý yêu cầu gia hạn.** Sinh viên gửi lý do trước hạn. Thủ kho duyệt hoặc từ chối. Quy tắc đề xuất là mỗi phiếu được gia hạn tối đa một lần.
+- [x] **Nhận trả theo từng thiết bị.** Thủ kho xác nhận mã chiếc đã nhận, phụ kiện đủ hay thiếu và tình trạng khi trả. Phiếu hoàn tất khi mọi chiếc trên phiếu đã được xử lý.
+- [x] **Xử lý thiết bị hỏng hoặc thiếu phụ kiện.** Chiếc trả đủ và hoạt động tốt trở về trạng thái có sẵn. Chiếc hỏng hoặc thiếu phụ kiện chuyển sang bảo trì để Nam tiếp tục xử lý.
+- [x] **Cập nhật màn hình theo dõi hạn trả.** Hiển thị hạn hiện tại, kết quả gia hạn và nhãn quá hạn cho phiếu còn thiết bị chưa trả.
 
 **Tiêu chí nghiệm thu.** Với phiếu mượn hai chiếc, trả trước một chiếc tốt làm tồn khả dụng tăng một. Trả chiếc còn lại trong tình trạng hỏng làm phiếu hoàn tất và đưa chiếc hỏng vào danh sách bảo trì.
 

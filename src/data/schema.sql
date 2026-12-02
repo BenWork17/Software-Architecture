@@ -13,6 +13,19 @@ CREATE TABLE IF NOT EXISTS equipment (
   quantity INTEGER NOT NULL CHECK (quantity > 0)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS equipment_units (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  equipment_id TEXT NOT NULL REFERENCES equipment(id),
+  status TEXT NOT NULL DEFAULT 'available'
+    CHECK (status IN ('available', 'reserved', 'borrowed', 'maintenance', 'retired')),
+  condition_note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS equipment_units_equipment_status
+  ON equipment_units (equipment_id, status);
+
 CREATE TABLE IF NOT EXISTS loans (
   id INTEGER PRIMARY KEY,
   equipment_id TEXT NOT NULL REFERENCES equipment(id),
@@ -22,20 +35,92 @@ CREATE TABLE IF NOT EXISTS loans (
     CHECK (status IN ('pending', 'approved', 'rejected', 'borrowed', 'returned', 'cancelled')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  due_at TEXT
+  due_at TEXT,
+  original_due_at TEXT,
+  handed_over_at TEXT,
+  returned_at TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS loans_equipment_status ON loans (equipment_id, status);
 CREATE INDEX IF NOT EXISTS loans_borrower ON loans (borrower_id);
+
+CREATE TABLE IF NOT EXISTS loan_lines (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  equipment_id TEXT NOT NULL REFERENCES equipment(id),
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  UNIQUE (loan_id, equipment_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS loan_lines_loan ON loan_lines (loan_id);
+
+CREATE TABLE IF NOT EXISTS loan_items (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  equipment_id TEXT NOT NULL REFERENCES equipment(id),
+  unit_id INTEGER NOT NULL REFERENCES equipment_units(id),
+  status TEXT NOT NULL DEFAULT 'reserved'
+    CHECK (status IN ('reserved', 'borrowed', 'returned_good', 'returned_maintenance', 'released')),
+  handover_accessories_ok INTEGER CHECK (handover_accessories_ok IN (0, 1)),
+  handover_condition TEXT,
+  handover_note TEXT NOT NULL DEFAULT '',
+  handed_over_at TEXT,
+  handed_over_by TEXT REFERENCES users(id),
+  return_accessories_status TEXT CHECK (return_accessories_status IN ('complete', 'missing')),
+  return_condition TEXT CHECK (return_condition IN ('good', 'damaged')),
+  return_note TEXT NOT NULL DEFAULT '',
+  returned_at TEXT,
+  returned_by TEXT REFERENCES users(id),
+  UNIQUE (loan_id, unit_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS loan_items_loan ON loan_items (loan_id);
+CREATE INDEX IF NOT EXISTS loan_items_unit ON loan_items (unit_id);
+
+CREATE TABLE IF NOT EXISTS loan_extensions (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  requested_by TEXT NOT NULL REFERENCES users(id),
+  reason TEXT NOT NULL,
+  extra_days INTEGER NOT NULL CHECK (extra_days > 0),
+  previous_due_at TEXT NOT NULL,
+  proposed_due_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'approved', 'rejected')),
+  reviewed_by TEXT REFERENCES users(id),
+  review_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS loan_extensions_loan ON loan_extensions (loan_id, status);
+
+CREATE TABLE IF NOT EXISTS maintenance_records (
+  id INTEGER PRIMARY KEY,
+  unit_id INTEGER NOT NULL REFERENCES equipment_units(id),
+  loan_id INTEGER NOT NULL REFERENCES loans(id),
+  loan_item_id INTEGER NOT NULL UNIQUE REFERENCES loan_items(id),
+  issue_type TEXT NOT NULL CHECK (issue_type IN ('damaged', 'missing_accessories', 'both')),
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'in_progress', 'resolved')),
+  reported_by TEXT NOT NULL REFERENCES users(id),
+  reported_at TEXT NOT NULL,
+  resolved_at TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS maintenance_records_status
+  ON maintenance_records (status, reported_at DESC);
 
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
   loan_id INTEGER NOT NULL REFERENCES loans(id),
   type TEXT NOT NULL,
+  event_key TEXT NOT NULL,
   title TEXT NOT NULL,
   message TEXT NOT NULL,
   created_at TEXT NOT NULL,
   read_at TEXT,
-  UNIQUE (loan_id, type)
+  UNIQUE (loan_id, event_key)
 ) STRICT;

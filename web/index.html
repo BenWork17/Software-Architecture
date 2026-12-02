@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffFCED">
-  <meta name="description" content="Tra cứu, mượn và trả thiết bị tại kho của khoa.">
+  <meta name="description" content="Tra cứu, mượn, bàn giao, gia hạn và nhận trả thiết bị tại kho của khoa.">
   <title>Kho Thiết Bị</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -75,10 +75,22 @@
 
     <section id="phieu-muon" class="page-view secondary-view" aria-labelledby="loans-heading" hidden>
       <div class="section-heading">
-        <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn</h1><p id="loan-description"></p></div>
+        <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn &amp; hạn trả</h1><p id="loan-description"></p></div>
         <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra quá hạn</button>
       </div>
+      <div id="loan-filters" class="filters" aria-label="Lọc phiếu mượn theo trạng thái"></div>
       <div id="loans-list" class="item-list"></div>
+
+      <section id="maintenance-section" class="maintenance-section" aria-labelledby="maintenance-heading" hidden>
+        <div class="section-heading">
+          <div>
+            <h2 id="maintenance-heading">Thiết bị chờ bảo trì</h2>
+            <p id="maintenance-description">Các thiết bị hỏng hoặc thiếu phụ kiện ghi nhận khi nhận trả, chuyển sang hàng đợi bảo trì cho Nam xử lý.</p>
+          </div>
+          <span class="badge attention" id="maintenance-count-badge" hidden>0 thiết bị</span>
+        </div>
+        <div id="maintenance-list" class="item-list"></div>
+      </section>
     </section>
 
     <section id="thong-bao" class="page-view secondary-view" aria-labelledby="notifications-heading" hidden>
@@ -105,17 +117,97 @@
     </div>
   </nav>
 
-  <dialog id="loan-dialog" aria-labelledby="dialog-title">
+  <dialog id="loan-dialog" class="dialog-medium" aria-labelledby="dialog-title">
     <form id="loan-form">
       <div class="dialog-heading">
         <h2 id="dialog-title">Gửi yêu cầu mượn</h2>
-        <button class="icon-button" type="button" id="close-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+        <button class="icon-button" type="button" data-close-dialog="loan-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
       </div>
-      <p id="dialog-equipment"></p>
+      <p id="dialog-equipment">Chọn loại thiết bị và số lượng cần mượn.</p>
+      <div id="loan-lines-builder" class="line-builder"></div>
+      <div class="line-builder-footer">
+        <button type="button" class="button secondary small" id="add-loan-line"><span data-icon="plus"></span> Thêm thiết bị</button>
+        <span id="loan-policy-preview" class="policy-hint"></span>
+      </div>
       <label for="purpose">Mục đích mượn</label>
-      <textarea id="purpose" name="purpose" placeholder="Ví dụ: Quay video bài tập nhóm" required maxlength="240" rows="4"></textarea>
+      <textarea id="purpose" name="purpose" placeholder="Ví dụ: Quay video bài tập nhóm" required maxlength="240" rows="3"></textarea>
       <p class="form-error" id="form-error" role="alert" hidden></p>
-      <button type="submit" class="button primary">Gửi yêu cầu</button>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="loan-dialog">Đóng</button>
+        <button type="submit" class="button primary">Gửi yêu cầu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="handover-dialog" class="dialog-wide" aria-labelledby="handover-title">
+    <form id="handover-form">
+      <div class="dialog-heading">
+        <h2 id="handover-title">Xác nhận bàn giao</h2>
+        <button class="icon-button" type="button" data-close-dialog="handover-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div id="handover-meta" class="dialog-meta"></div>
+      <div id="handover-policy" class="policy-callout"></div>
+      <div id="handover-items" class="inspection-list"></div>
+      <p class="form-error" id="handover-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="handover-dialog">Hủy</button>
+        <button type="submit" class="button primary"><span data-icon="packageCheck"></span> Xác nhận bàn giao</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="return-dialog" class="dialog-wide" aria-labelledby="return-title">
+    <form id="return-form">
+      <div class="dialog-heading">
+        <h2 id="return-title">Nhận trả theo từng thiết bị</h2>
+        <button class="icon-button" type="button" data-close-dialog="return-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div id="return-meta" class="dialog-meta"></div>
+      <p class="helper-note">Chọn một hoặc nhiều chiếc đang nhận về kho trong lượt này. Chiếc hỏng hoặc thiếu phụ kiện sẽ tự động chuyển sang bảo trì.</p>
+      <div id="return-items" class="inspection-list"></div>
+      <div id="return-already-done" class="already-returned" hidden></div>
+      <div id="return-summary-bar" class="policy-callout"></div>
+      <p class="form-error" id="return-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="return-dialog">Hủy</button>
+        <button type="submit" class="button primary"><span data-icon="check"></span> Xác nhận nhận trả</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="extension-dialog" class="dialog-medium" aria-labelledby="extension-title">
+    <form id="extension-form">
+      <div class="dialog-heading">
+        <h2 id="extension-title">Xin gia hạn phiếu mượn</h2>
+        <button class="icon-button" type="button" data-close-dialog="extension-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div id="extension-meta" class="dialog-meta"></div>
+      <div id="extension-policy" class="policy-callout"></div>
+      <label for="extension-reason">Lý do xin gia hạn</label>
+      <textarea id="extension-reason" name="reason" placeholder="Ví dụ: Cần quay bổ sung cảnh ngoài trời do thời tiết xấu" required maxlength="240" rows="3"></textarea>
+      <p class="form-error" id="extension-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close-dialog="extension-dialog">Hủy</button>
+        <button type="submit" class="button primary"><span data-icon="calendarPlus"></span> Gửi yêu cầu gia hạn</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="extension-review-dialog" class="dialog-medium" aria-labelledby="extension-review-title">
+    <form id="extension-review-form">
+      <div class="dialog-heading">
+        <h2 id="extension-review-title">Xử lý yêu cầu gia hạn</h2>
+        <button class="icon-button" type="button" data-close-dialog="extension-review-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <div id="extension-review-meta" class="dialog-meta"></div>
+      <div id="extension-review-detail" class="policy-callout"></div>
+      <label for="extension-review-note">Ghi chú của thủ kho (khuyến khích ghi rõ nếu từ chối)</label>
+      <textarea id="extension-review-note" name="reviewNote" placeholder="Ví dụ: Đồng ý gia hạn, lưu ý trả đúng hạn mới hoặc Từ chối do có lịch sự kiện khoa." maxlength="240" rows="3"></textarea>
+      <p class="form-error" id="extension-review-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" id="reject-extension-btn">Từ chối gia hạn</button>
+        <button type="button" class="button primary" id="approve-extension-btn"><span data-icon="check"></span> Duyệt gia hạn</button>
+      </div>
     </form>
   </dialog>
 
