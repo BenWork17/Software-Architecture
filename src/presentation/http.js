@@ -13,9 +13,17 @@ const types = {
 };
 
 // Cấu trúc phản hồi API thống nhất:
-//   thành công -> HTTP 2xx + dữ liệu JSON
+//   thành công -> HTTP 2xx + dữ liệu JSON (hoặc raw CSV cho export)
 //   thất bại   -> HTTP 4xx/5xx + { message, status, code }
-const errorCodes = { 400: 'BAD_REQUEST', 401: 'UNAUTHENTICATED', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'CONFLICT', 413: 'PAYLOAD_TOO_LARGE', 500: 'INTERNAL_ERROR' };
+const errorCodes = {
+  400: 'BAD_REQUEST',
+  401: 'UNAUTHENTICATED',
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  409: 'CONFLICT',
+  413: 'PAYLOAD_TOO_LARGE',
+  500: 'INTERNAL_ERROR',
+};
 
 function json(response, status, payload, headers = {}) {
   response.writeHead(status, {
@@ -24,6 +32,15 @@ function json(response, status, payload, headers = {}) {
     ...headers,
   });
   response.end(JSON.stringify(payload));
+}
+
+function rawResponse(response, status, contentType, body, extraHeaders = {}) {
+  response.writeHead(status, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  response.end(body);
 }
 
 function fail(response, status, message) {
@@ -55,18 +72,64 @@ function sessionCookie(token, maxAge) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
 
+function reportFilterFromSearchParams(searchParams) {
+  return {
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
+    category: searchParams.get('category') ?? 'all',
+  };
+}
+
+function sendRouteResult(response, result) {
+  if (result?.raw) {
+    return rawResponse(response, result.status, result.contentType, result.body, result.headers);
+  }
+  return json(response, ...result);
+}
+
 /**
  * @param service LoanService
  * @param auth    { facade: AuthFacade, chain: AuthHandler, accounts: AccountService } — nếu bỏ trống,
  *                server chạy chế độ demo (header X-Demo-Role) để tương thích bộ kiểm thử cũ.
  */
 export function createHttpHandler(service, auth = null) {
-  async function routeLoans(method, pathname, user, body) {
+  async function routeLoans(method, pathname, user, body, url) {
+    const { searchParams } = url;
+
     if (method === 'GET' && pathname === '/api/dashboard') return [200, service.dashboard(user)];
     if (method === 'GET' && pathname === '/api/maintenance') return [200, service.listMaintenance(user)];
+    if (method === 'GET' && pathname === '/api/notifications') {
+      const unreadOnly = ['1', 'true'].includes((searchParams.get('unreadOnly') ?? '').toLowerCase());
+      return [200, service.listNotifications(user, { unreadOnly })];
+    }
+    if (method === 'GET' && pathname === '/api/reports') {
+      const format = searchParams.get('format') ?? 'json';
+      const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), format);
+      const headers = result.filename
+        ? { 'Content-Disposition': `attachment; filename="${result.filename}"` }
+        : {};
+      return { raw: true, status: 200, contentType: result.contentType, body: result.body, headers };
+    }
+    if (method === 'GET' && pathname === '/api/reports/export.csv') {
+      const result = service.generateReport(user, reportFilterFromSearchParams(searchParams), 'csv');
+      return {
+        raw: true,
+        status: 200,
+        contentType: result.contentType,
+        body: result.body,
+        headers: { 'Content-Disposition': `attachment; filename="${result.filename}"` },
+      };
+    }
+
     if (method === 'POST' && pathname === '/api/loans') return [201, service.requestLoan(user, body())];
     if (method === 'POST' && pathname === '/api/loans/overdue-check') return [200, service.checkOverdue(user)];
+    if (method === 'POST' && pathname === '/api/loans/reminders/check') return [200, service.checkReminders(user)];
     if (method === 'POST' && pathname === '/api/notifications/read') return [200, service.markAllRead(user)];
+
+    const singleReadPath = /^\/api\/notifications\/(\d+)\/read$/.exec(pathname);
+    if (method === 'POST' && singleReadPath) {
+      return [200, service.markNotificationRead(user, Number(singleReadPath[1]))];
+    }
 
     const detailPath = /^\/api\/loans\/(\d+)$/.exec(pathname);
     if (method === 'GET' && detailPath) return [200, service.getLoan(user, Number(detailPath[1]))];
@@ -122,9 +185,9 @@ export function createHttpHandler(service, auth = null) {
         if (!auth) {
           const role = request.headers['x-demo-role'] ?? 'student';
           if (!['student', 'staff'].includes(role)) throw new AppError(400, 'Vai trò demo không hợp lệ.');
-          const result = await routeLoans(method, pathname, service.getDemoUser(role), body);
+          const result = await routeLoans(method, pathname, service.getDemoUser(role), body, url);
           if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
-          return json(response, ...result);
+          return sendRouteResult(response, result);
         }
 
         // --- Các API công khai: đăng nhập / đăng xuất (qua Facade) ---
@@ -143,13 +206,13 @@ export function createHttpHandler(service, auth = null) {
         await auth.chain.handle(context);
 
         const result = (await routeAccounts(method, pathname, context, body, url))
-          ?? (await routeLoans(method, pathname, context.account.toPublic(), body));
+          ?? (await routeLoans(method, pathname, context.account.toPublic(), body, url));
         if (!result) throw new AppError(404, 'Không tìm thấy đường dẫn API.');
-        return json(response, ...result);
+        return sendRouteResult(response, result);
       }
 
       const path = pathname === '/' ? '/index.html' : pathname;
-      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|accounts\.js|assets\/[a-z0-9.-]+)$/i.test(path);
+      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|ui-kit\.js|accounts\.js|assets\/[a-z0-9.-]+)$/i.test(path);
       if (!['GET', 'HEAD'].includes(method) || !staticPath || !Object.hasOwn(types, extname(path))) {
         throw new AppError(404, 'Không tìm thấy trang.');
       }
