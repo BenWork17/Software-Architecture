@@ -1,0 +1,92 @@
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import { AppError } from '../domain/loans.js';
+
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+};
+
+function json(response, status, payload) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  response.end(JSON.stringify(payload));
+}
+
+async function readObject(request) {
+  let size = 0;
+  const chunks = [];
+
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size <= 8192) chunks.push(chunk);
+  }
+
+  if (size > 8192) throw new AppError(413, 'Dữ liệu gửi lên vượt quá giới hạn.');
+
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
+    return body;
+  } catch {
+    throw new AppError(400, 'Dữ liệu JSON không hợp lệ.');
+  }
+}
+
+export function createHttpHandler(service) {
+  return async (request, response) => {
+    try {
+      const pathname = new URL(request.url, 'http://localhost').pathname;
+      const method = request.method;
+
+      if (pathname.startsWith('/api/')) {
+        const role = request.headers['x-demo-role'] ?? 'student';
+        if (!['student', 'staff'].includes(role)) throw new AppError(400, 'Vai trò demo không hợp lệ.');
+        const user = service.getDemoUser(role);
+
+        if (method === 'GET' && pathname === '/api/dashboard') {
+          return json(response, 200, service.dashboard(user));
+        }
+        if (method === 'POST' && pathname === '/api/loans') {
+          return json(response, 201, service.requestLoan(user, await readObject(request)));
+        }
+        if (method === 'POST' && pathname === '/api/loans/overdue-check') {
+          return json(response, 200, service.checkOverdue(user));
+        }
+        if (method === 'POST' && pathname === '/api/notifications/read') {
+          return json(response, 200, service.markAllRead(user));
+        }
+        const actionPath = /^\/api\/loans\/(\d+)\/actions$/.exec(pathname);
+        if (method === 'POST' && actionPath) {
+          const { action } = await readObject(request);
+          return json(response, 200, service.changeLoan(user, Number(actionPath[1]), action));
+        }
+
+        throw new AppError(404, 'Không tìm thấy đường dẫn API.');
+      }
+
+      const path = pathname === '/' ? '/index.html' : pathname;
+      const staticPath = /^\/(?:index\.html|styles\.css|app\.js|assets\/[a-z0-9.-]+)$/i.test(path);
+      if (!['GET', 'HEAD'].includes(method) || !staticPath || !Object.hasOwn(types, extname(path))) {
+        throw new AppError(404, 'Không tìm thấy trang.');
+      }
+
+      const contents = await readFile(new URL(`../../web${path}`, import.meta.url));
+      response.writeHead(200, {
+        'Content-Type': types[extname(path)],
+        'Content-Length': contents.length,
+      });
+      response.end(method === 'HEAD' ? undefined : contents);
+    } catch (error) {
+      if (error instanceof AppError) return json(response, error.status, { message: error.message });
+      if (error.code === 'ENOENT') return json(response, 404, { message: 'Không tìm thấy tài nguyên.' });
+      console.error(error);
+      return json(response, 500, { message: 'Có lỗi khi xử lý yêu cầu.' });
+    }
+  };
+}

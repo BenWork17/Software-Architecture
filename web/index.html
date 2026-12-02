@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffFCED">
+  <meta name="description" content="Tra cứu, mượn và trả thiết bị tại kho của khoa.">
+  <title>Kho Thiết Bị</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Đến nội dung chính</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#tong-quan">
+        <span class="brand-icon" data-icon="box"></span>
+        <span>Kho Thiết Bị</span>
+      </a>
+      <div class="account-controls">
+        <a class="icon-button header-bell" href="#thong-bao" aria-label="Thông báo">
+          <span data-icon="bell"></span>
+          <span class="unread-indicator" hidden></span>
+        </a>
+        <details class="role-picker">
+          <summary aria-label="Đổi tài khoản demo">
+            <span class="avatar" id="avatar">MA</span>
+            <span class="account-text"><strong id="user-name">Minh Anh</strong><small id="user-role">Sinh viên</small></span>
+            <span class="account-chevron" data-icon="chevronDown"></span>
+          </summary>
+          <div class="role-menu">
+            <p>Tài khoản demo</p>
+            <button type="button" data-role="student"><span data-icon="user"></span> Sinh viên</button>
+            <button type="button" data-role="staff"><span data-icon="shield"></span> Nhân viên</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap" tabindex="-1">
+    <div id="load-status" class="load-status" role="status">Đang tải dữ liệu kho…</div>
+
+    <div id="tong-quan" class="page-view" hidden>
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span> Kho thiết bị của khoa</p>
+          <h1 id="hero-heading">Mượn thiết bị,<br><em>bắt đầu dự án.</em></h1>
+          <p id="hero-description">Tìm thiết bị cho buổi thực hành, bài tập nhóm hay dự án cá nhân của bạn.</p>
+          <div class="hero-actions">
+            <button type="button" class="button primary" id="browse-catalog"><span data-icon="grid"></span> Xem thiết bị</button>
+            <a class="button secondary hero-loans" href="#phieu-muon"><span data-icon="clipboard"></span> Phiếu mượn</a>
+          </div>
+        </div>
+        <img class="hero-image" src="/assets/equipment-hero.png" alt="Máy ảnh và máy ghi âm trên nền giấy nâu" fetchpriority="high">
+      </section>
+
+      <section id="metrics" class="metrics" aria-label="Tình trạng kho và phiếu mượn"></section>
+
+      <section id="catalog" class="catalog" aria-labelledby="catalog-heading">
+        <div class="section-heading catalog-heading">
+          <div>
+            <h2 id="catalog-heading" tabindex="-1">Danh mục thiết bị</h2>
+            <p id="catalog-count" aria-live="polite"></p>
+          </div>
+          <label class="search">
+            <span data-icon="search"></span>
+            <input type="search" id="search" placeholder="Tìm tên hoặc mã thiết bị" aria-label="Tìm tên hoặc mã thiết bị">
+          </label>
+        </div>
+        <div id="categories" class="filters" aria-label="Lọc thiết bị theo nhóm"></div>
+        <div id="equipment-list" class="equipment-grid"></div>
+      </section>
+    </div>
+
+    <section id="phieu-muon" class="page-view secondary-view" aria-labelledby="loans-heading" hidden>
+      <div class="section-heading">
+        <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn</h1><p id="loan-description"></p></div>
+        <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra quá hạn</button>
+      </div>
+      <div id="loans-list" class="item-list"></div>
+    </section>
+
+    <section id="thong-bao" class="page-view secondary-view" aria-labelledby="notifications-heading" hidden>
+      <div class="section-heading">
+        <div><h1 id="notifications-heading" tabindex="-1">Thông báo</h1><p id="notification-description"></p></div>
+        <button type="button" class="button secondary" id="read-all" hidden><span data-icon="check"></span> Đánh dấu đã đọc</button>
+      </div>
+      <div id="notifications-list" class="item-list"></div>
+    </section>
+  </main>
+
+  <footer class="wrap site-footer">
+    <span data-icon="box"></span> Kho Thiết Bị <span class="footer-divider"></span> Đồ án Kiến trúc phần mềm
+  </footer>
+
+  <nav class="floating-nav" aria-label="Điều hướng chính">
+    <button id="nav-toggle" class="mobile-nav-toggle" type="button" aria-controls="nav-links" aria-expanded="false">
+      <span data-icon="menu"></span><span id="mobile-nav-label">Tổng quan</span>
+    </button>
+    <div id="nav-links" class="nav-links">
+      <a href="#tong-quan" aria-current="page"><span data-icon="home"></span> Tổng quan</a>
+      <a href="#phieu-muon"><span data-icon="clipboard"></span> Phiếu mượn</a>
+      <a href="#thong-bao"><span data-icon="bell"></span> Thông báo <span class="unread-indicator" hidden></span></a>
+    </div>
+  </nav>
+
+  <dialog id="loan-dialog" aria-labelledby="dialog-title">
+    <form id="loan-form">
+      <div class="dialog-heading">
+        <h2 id="dialog-title">Gửi yêu cầu mượn</h2>
+        <button class="icon-button" type="button" id="close-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
+      </div>
+      <p id="dialog-equipment"></p>
+      <label for="purpose">Mục đích mượn</label>
+      <textarea id="purpose" name="purpose" placeholder="Ví dụ: Quay video bài tập nhóm" required maxlength="240" rows="4"></textarea>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+      <button type="submit" class="button primary">Gửi yêu cầu</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <noscript>Bật JavaScript để sử dụng Kho Thiết Bị.</noscript>
+</body>
+</html>
