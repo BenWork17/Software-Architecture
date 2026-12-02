@@ -2,10 +2,9 @@ import { AppError } from '../../../domain/errors.js';
 import { normalizeSearchText } from '../../domain/catalog-rules.js';
 import { MAINTENANCE_STATUSES } from '../../domain/maintenance-rules.js';
 import { assertStaffOrAdmin, QUERIES } from '../bus.js';
-import { findMaintenanceRecordById } from '../commands/maintenance-commands.js';
 
 export function registerMaintenanceQueries(queryBus, repository) {
-  queryBus.register(QUERIES.LIST_MAINTENANCE_RECORDS, (params = {}, { user }) => {
+  queryBus.register(QUERIES.LIST_MAINTENANCE_RECORDS, async (params = {}, { user }) => {
     assertStaffOrAdmin(user, 'Chỉ thủ kho và quản trị viên có quyền xem danh sách bảo trì thiết bị.');
 
     const status = params.status ? String(params.status).trim() : 'all';
@@ -14,7 +13,7 @@ export function registerMaintenanceQueries(queryBus, repository) {
     }
 
     const q = normalizeSearchText(params.q);
-    const rows = repository.listMaintenanceRecords();
+    const rows = await repository.listMaintenanceRecords();
 
     return rows.filter((record) => {
       if (status === 'open' && record.status === 'resolved') return false;
@@ -27,13 +26,13 @@ export function registerMaintenanceQueries(queryBus, repository) {
     });
   });
 
-  queryBus.register(QUERIES.GET_MAINTENANCE_DETAIL, (params = {}, { user }) => {
+  queryBus.register(QUERIES.GET_MAINTENANCE_DETAIL, async (params = {}, { user }) => {
     assertStaffOrAdmin(user, 'Chỉ thủ kho và quản trị viên có quyền xem chi tiết phiếu bảo trì.');
     const id = Number(params.id);
     if (!Number.isSafeInteger(id) || id < 1) {
       throw new AppError(404, 'Không tìm thấy phiếu bảo trì.');
     }
-    const record = findMaintenanceRecordById(repository.database, id);
+    const record = await repository.findMaintenanceRecordById(id);
     if (!record) throw new AppError(404, 'Không tìm thấy phiếu bảo trì.');
     return record;
   });

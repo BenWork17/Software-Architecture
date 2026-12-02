@@ -1,6 +1,6 @@
 # Kho Thiết Bị
 
-Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md), [tài liệu danh mục, tồn kho và bảo trì (CQRS)](docs/NAM_DANH_MUC_TON_KHO_BAO_TRI.md), [tài liệu tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md) và [tài liệu thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md).
+Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md), [tài liệu design patterns và model architecture](docs/DESIGN_PATTERNS_AND_ARCHITECTURE.md), [tài liệu danh mục, tồn kho và bảo trì (CQRS)](docs/NAM_DANH_MUC_TON_KHO_BAO_TRI.md), [tài liệu tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md) và [tài liệu thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md).
 
 ## Chạy trên máy
 
@@ -11,15 +11,15 @@ npm.cmd ci
 Copy-Item .env.example .env
 ```
 
-Điền `MONGODB_URI` trong `.env`, rồi khởi động máy chủ.
+Điền `MONGODB_URI` (và tùy chọn `MONGODB_DB`, mặc định `kho_thiet_bi`) trong `.env`, rồi khởi động máy chủ. Tệp `.env` được giữ cục bộ và đã nằm trong `.gitignore` để không lộ thông tin kết nối lên Git.
 
 ```powershell
 npm.cmd start
 ```
 
-Mở [Kho Thiết Bị](http://127.0.0.1:4173). Dữ liệu mẫu được tạo khi khởi động lần đầu. SQLite lưu dữ liệu vào `data/equipment.sqlite`. Dùng `npm.cmd run dev` nếu muốn tự khởi động lại máy chủ khi sửa mã nguồn.
+Mở [Kho Thiết Bị](http://127.0.0.1:4173). Khi khởi động lần đầu trên cơ sở dữ liệu MongoDB trống, máy chủ tự tạo cả dữ liệu tài khoản mẫu lẫn danh mục thiết bị vật lý và phiếu mẫu (không ghi đè nếu dữ liệu đã có). Dùng `npm.cmd run dev` nếu muốn tự khởi động lại máy chủ khi sửa mã nguồn.
 
-Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước khi chạy. Đặt `EQUIPMENT_DB_PATH` thành đường dẫn mới để tạo một kho mẫu độc lập.
+Có thể đặt biến môi trường `PORT`, `MONGODB_DB` và `SESSION_TTL_MINUTES` trong `.env` trước khi chạy.
 
 ## Demo trên giao diện
 
@@ -31,18 +31,18 @@ Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước k
 
 Tài khoản mẫu `admin` với mật khẩu `admin123` có thể mở mục **Tài khoản** để tạo, tìm, khóa, mở khóa và đổi vai trò tài khoản.
 
-Chạy `npm.cmd test` để kiểm tra phân quyền, duyệt đồng thời, hoàn tác phiếu khi thiếu tồn, luồng State và nâng cấp dữ liệu SQLite. Bộ kiểm thử dùng kho tài khoản trong bộ nhớ nên không cần kết nối MongoDB.
+Chạy `npm.cmd test` để kiểm tra phân quyền, duyệt đồng thời, hoàn tác phiếu khi thiếu tồn, luồng State, Strategy, Observer, nâng cấp dữ liệu SQLite và toàn bộ luồng MongoDB (`MongoLoanRepository`). Các bài kiểm thử ngoại tuyến chạy không cần mạng; bài kiểm thử kết nối trực tiếp MongoDB Atlas trong `test/mongo-loan-repository.test.js` tự bỏ qua nếu IP máy chưa được thêm vào Network Access trên Atlas.
 
 ## Cấu trúc
 
 | Vị trí | Trách nhiệm |
 | --- | --- |
 | `web/` | Giao diện HTML, CSS, JavaScript và tài nguyên |
-| `src/presentation/` | Định tuyến HTTP, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
-| `src/application/` | Điều phối nghiệp vụ mượn và trả |
-| `src/domain/` | State, Strategy và Observer |
+| `src/presentation/` | Định tuyến HTTP, chuỗi xác thực, kiểm tra dữ liệu đầu vào, ánh xạ lỗi |
+| `src/application/` | Điều phối nghiệp vụ mượn trả và tài khoản |
+| `src/domain/` | State, Strategy, Factory Method, Adapter và Observer |
 | `src/inventory/` | Phân hệ Danh mục, tồn kho và bảo trì theo kiến trúc CQRS (Nam) |
-| `src/data/` | Lược đồ, migration, dữ liệu mẫu, truy vấn và giao dịch SQLite |
+| `src/data/` | Kho dữ liệu MongoDB (`mongo-loan-repository.js`, `mongo-account-repository.js`) và kho SQLite tương thích cho kiểm thử |
 | `docs/` | Tài liệu kỹ thuật từng phân hệ |
 | `test/` | Kiểm thử đơn vị và tích hợp HTTP bằng `node:test` |
 

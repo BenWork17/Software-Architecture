@@ -8,80 +8,50 @@ import {
 } from '../../domain/unit-lifecycle.js';
 import { assertStaff, COMMANDS } from '../bus.js';
 
-export function findUnitByRef(database, unitRef) {
-  const ref = String(unitRef ?? '').trim();
-  if (!ref) return undefined;
-
-  const baseSelect = `
-    SELECT eu.id, eu.code, eu.equipment_id AS equipmentId, eu.status,
-           eu.condition_note AS conditionNote, eu.updated_at AS updatedAt,
-           e.name AS equipmentName, e.category, e.storage_location AS storageLocation,
-           e.is_borrowing_paused AS isBorrowingPaused
-    FROM equipment_units eu
-    JOIN equipment e ON e.id = eu.equipment_id
-  `;
-
-  if (/^\d+$/.test(ref)) {
-    const byId = database.prepare(`${baseSelect} WHERE eu.id = ?`).get(Number(ref));
-    if (byId) return { ...byId, isBorrowingPaused: Boolean(byId.isBorrowingPaused) };
-  }
-
-  const byCode = database.prepare(`${baseSelect} WHERE UPPER(eu.code) = UPPER(?)`).get(ref);
-  return byCode ? { ...byCode, isBorrowingPaused: Boolean(byCode.isBorrowingPaused) } : undefined;
-}
-
 export function registerUnitCommands(commandBus, repository, clock) {
-  commandBus.register(COMMANDS.ADD_EQUIPMENT_UNIT, (payload, { user }) => {
+  commandBus.register(COMMANDS.ADD_EQUIPMENT_UNIT, async (payload, { user }) => {
     assertStaff(user, 'Chỉ thủ kho có quyền thêm thiết bị vật lý.');
     const equipmentId = validateEquipmentId(payload?.equipmentId);
     const input = validateCreateUnitInput(payload);
     const occurredAt = clock().toISOString();
 
-    return repository.transaction(() => {
-      const db = repository.database;
-      const equipment = repository.findEquipment(equipmentId);
+    return repository.transaction(async () => {
+      const equipment = await repository.findEquipment(equipmentId);
       if (!equipment) {
         throw new AppError(404, `Không tìm thấy loại thiết bị ${equipmentId}.`);
       }
 
-      const existingCodes = db.prepare('SELECT code FROM equipment_units').all().map((row) => row.code);
+      const existingCodes = await repository.listAllUnitCodes();
       const code = input.code ?? generateNextUnitCode(equipment.id, equipment.category, existingCodes);
       if (existingCodes.some((existing) => existing.toUpperCase() === code)) {
         throw new AppError(409, `Mã thiết bị vật lý ${code} đã tồn tại trong kho.`);
       }
 
-      const result = db.prepare(`
-        INSERT INTO equipment_units (code, equipment_id, status, condition_note, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(code, equipment.id, input.status, input.conditionNote, occurredAt);
+      const created = await repository.insertEquipmentUnit({
+        code,
+        equipmentId: equipment.id,
+        status: input.status,
+        conditionNote: input.conditionNote,
+        updatedAt: occurredAt,
+      });
 
-      const unitId = Number(result.lastInsertRowid);
-
-      db.prepare(`
-        UPDATE equipment
-        SET quantity = (SELECT COUNT(*) FROM equipment_units WHERE equipment_id = ?)
-        WHERE id = ?
-      `).run(equipment.id, equipment.id);
-
-      db.prepare(`
-        INSERT INTO unit_status_logs (unit_id, from_status, to_status, note, actor_id, created_at)
-        VALUES (?, NULL, ?, ?, ?, ?)
-      `).run(
-        unitId,
-        input.status,
-        input.conditionNote || `Nhập mới thiết bị vật lý ${code}.`,
-        user.id,
-        occurredAt
-      );
+      await repository.addUnitStatusLog({
+        unitId: created.id,
+        fromStatus: null,
+        toStatus: input.status,
+        note: input.conditionNote || `Nhập mới thiết bị vật lý ${code}.`,
+        actorId: user.id,
+        createdAt: occurredAt,
+      });
 
       return {
-        unit: findUnitByRef(db, unitId),
-        equipment: repository.findEquipment(equipment.id),
+        unit: await repository.findUnitByRef(created.id),
+        equipment: await repository.findEquipment(equipment.id),
       };
     });
   });
 
-  commandBus.register(COMMANDS.UPDATE_EQUIPMENT_UNIT, (payload, { user }) => {
+  commandBus.register(COMMANDS.UPDATE_EQUIPMENT_UNIT, async (payload, { user }) => {
     assertStaff(user, 'Chỉ thủ kho có quyền cập nhật trạng thái và tình trạng thiết bị vật lý.');
     if (!payload || typeof payload !== 'object') {
       throw new AppError(400, 'Dữ liệu cập nhật thiết bị vật lý không hợp lệ.');
@@ -89,9 +59,8 @@ export function registerUnitCommands(commandBus, repository, clock) {
 
     const occurredAt = clock().toISOString();
 
-    return repository.transaction(() => {
-      const db = repository.database;
-      const current = findUnitByRef(db, payload.unitRef);
+    return repository.transaction(async () => {
+      const current = await repository.findUnitByRef(payload.unitRef);
       if (!current) {
         throw new AppError(404, 'Không tìm thấy thiết bị vật lý yêu cầu.');
       }
@@ -103,12 +72,7 @@ export function registerUnitCommands(commandBus, repository, clock) {
         ? validateConditionNote(payload.conditionNote)
         : current.conditionNote;
 
-      const openMaintenance = db.prepare(`
-        SELECT id FROM maintenance_records
-        WHERE unit_id = ? AND status IN ('pending', 'in_progress')
-        LIMIT 1
-      `).get(current.id);
-
+      const openMaintenance = await repository.findOpenMaintenanceByUnitId(current.id);
       assertManualUnitStatusTransition(current.status, nextStatus, {
         hasOpenMaintenance: Boolean(openMaintenance),
       });
@@ -116,11 +80,11 @@ export function registerUnitCommands(commandBus, repository, clock) {
       const statusChanged = nextStatus !== current.status;
       const noteChanged = nextConditionNote !== current.conditionNote;
 
-      db.prepare(`
-        UPDATE equipment_units
-        SET status = ?, condition_note = ?, updated_at = ?
-        WHERE id = ?
-      `).run(nextStatus, nextConditionNote, occurredAt, current.id);
+      await repository.updateEquipmentUnit(current.id, {
+        status: nextStatus,
+        conditionNote: nextConditionNote,
+        updatedAt: occurredAt,
+      });
 
       if (statusChanged || noteChanged) {
         const logNote = payload.logNote
@@ -129,15 +93,19 @@ export function registerUnitCommands(commandBus, repository, clock) {
               ? `Chuyển trạng thái từ ${current.status} sang ${nextStatus}.`
               : 'Cập nhật ghi chú tình trạng thiết bị.'));
 
-        db.prepare(`
-          INSERT INTO unit_status_logs (unit_id, from_status, to_status, note, actor_id, created_at)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).run(current.id, current.status, nextStatus, logNote, user.id, occurredAt);
+        await repository.addUnitStatusLog({
+          unitId: current.id,
+          fromStatus: current.status,
+          toStatus: nextStatus,
+          note: logNote,
+          actorId: user.id,
+          createdAt: occurredAt,
+        });
       }
 
       return {
-        unit: findUnitByRef(db, current.id),
-        equipment: repository.findEquipment(current.equipmentId),
+        unit: await repository.findUnitByRef(current.id),
+        equipment: await repository.findEquipment(current.equipmentId),
       };
     });
   });

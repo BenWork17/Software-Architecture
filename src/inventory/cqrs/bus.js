@@ -43,7 +43,7 @@ export class CommandBus {
     return this;
   }
 
-  dispatch(commandType, payload, context) {
+  async dispatch(commandType, payload, context) {
     const handler = this.#handlers.get(commandType);
     if (!handler) {
       throw new AppError(500, `Không tìm thấy command handler: ${commandType}`);
@@ -63,7 +63,7 @@ export class QueryBus {
     return this;
   }
 
-  execute(queryType, params, context) {
+  async execute(queryType, params, context) {
     const handler = this.#handlers.get(queryType);
     if (!handler) {
       throw new AppError(500, `Không tìm thấy query handler: ${queryType}`);

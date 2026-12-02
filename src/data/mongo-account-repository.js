@@ -4,6 +4,7 @@
 import { MongoClient } from 'mongodb';
 import { Account } from '../domain/account.js';
 import { AppError } from '../domain/errors.js';
+import { MongoLoanRepository } from './mongo-loan-repository.js';
 
 function toAccount(doc) {
   if (!doc) return null;
@@ -111,7 +112,9 @@ export async function connectMongo(uri, dbName) {
   const db = client.db(dbName);
   const accounts = new MongoAccountRepository(db);
   const sessions = new MongoSessionRepository(db);
+  const loans = new MongoLoanRepository(client, db);
   await accounts.init();
   await sessions.init();
-  return { client, accounts, sessions, audit: new MongoAuditRepository(db) };
+  await loans.init();
+  return { client, db, accounts, sessions, audit: new MongoAuditRepository(db), loans };
 }

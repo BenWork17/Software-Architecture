@@ -84,11 +84,11 @@ export class ReportService {
     this.#clock = clock;
   }
 
-  buildReportData(rawFilter = {}) {
+  async buildReportData(rawFilter = {}) {
     const filter = normalizeReportFilter(rawFilter);
     const now = this.#clock();
     const nowMs = now.getTime();
-    const allLoans = this.#repository.listAllLoans();
+    const allLoans = await this.#repository.listAllLoans();
 
     const filteredLoans = [];
     const equipmentStats = new Map();
@@ -201,11 +201,11 @@ export class ReportService {
     };
   }
 
-  generateReport(user, rawFilter = {}, format = 'json') {
+  async generateReport(user, rawFilter = {}, format = 'json') {
     if (!['staff', 'admin'].includes(user.role)) {
       throw new AppError(403, 'Chỉ thủ kho hoặc quản trị viên có quyền xem và xuất báo cáo.');
     }
-    const reportData = this.buildReportData(rawFilter);
+    const reportData = await this.buildReportData(rawFilter);
     const strategy = resolveReportExportStrategy(format);
     return strategy.export(reportData);
   }

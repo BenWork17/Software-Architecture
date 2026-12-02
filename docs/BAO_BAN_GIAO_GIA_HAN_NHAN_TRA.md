@@ -1,23 +1,24 @@
 # Tài liệu phân hệ bàn giao, gia hạn và nhận trả thiết bị
 
-Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) để xử lý đầy đủ vòng đời sau duyệt của phiếu mượn theo từng thiết bị vật lý: xác nhận bàn giao kèm kiểm tra phụ kiện, tính hạn trả bằng mẫu Strategy cho phiếu nhiều nhóm, yêu cầu và xét duyệt gia hạn, nhận trả theo từng chiếc, chuyển thiết bị hỏng hoặc thiếu phụ kiện sang hàng đợi bảo trì và theo dõi hạn trả trên giao diện web.
+Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) để xử lý đầy đủ vòng đời sau duyệt của phiếu mượn theo từng thiết bị vật lý: xác nhận bàn giao kèm kiểm tra phụ kiện, tính hạn trả bằng mẫu Strategy cho phiếu nhiều nhóm, yêu cầu và xét duyệt gia hạn, nhận trả theo từng chiếc, chuyển thiết bị hỏng hoặc thiếu phụ kiện sang hàng đợi bảo trì và theo dõi hạn trả trên giao diện web. Để xem phân tích chi tiết kiến trúc phân lớp, mô hình dữ liệu và các design pattern kèm vị trí dòng mã nguồn, xem [DESIGN_PATTERNS_AND_ARCHITECTURE.md](DESIGN_PATTERNS_AND_ARCHITECTURE.md).
 
 ## Phạm vi và ánh xạ tệp nguồn
 
 | Tầng | Tệp | Trách nhiệm chính |
 | --- | --- | --- |
-| Dữ liệu | `src/data/schema.sql` | Định nghĩa bảng `equipment_units`, `loan_lines`, `loan_items`, `loan_extensions`, `maintenance_records` và các cột vòng đời trên `loans`, `notifications`. |
-| Dữ liệu | `src/data/migrations.js` | Nâng cấp an toàn cơ sở dữ liệu SQLite từ bộ khung cũ (`main`), sinh mã thiết bị vật lý và backfill `loan_lines`, `loan_items`, `notifications.event_key`. |
-| Dữ liệu | `src/data/seed.js` | Khởi tạo dữ liệu mẫu phủ cả phiếu nhiều chiếc, phiếu đa nhóm, phiếu quá hạn và yêu cầu gia hạn chờ duyệt. |
-| Dữ liệu | `src/data/sqlite-repository.js` | Tính tồn khả dụng từ `equipment_units`, hydrate chi tiết phiếu và thực thi giao dịch SQLite `BEGIN IMMEDIATE`. |
-| Nghiệp vụ miền | `src/domain/due-date-strategy.js` | Mẫu Strategy (`FixedDaysDueDateStrategy`) tính hạn trả 3 ngày hoặc 7 ngày và chọn hạn ngắn nhất cho phiếu đa nhóm. |
-| Nghiệp vụ miền | `src/domain/loans.js` | Luật chuyển trạng thái (State), kiểm tra hợp lệ đầu vào cho phiếu nhiều thiết bị, bàn giao, nhận trả, gia hạn và tính `summary`. |
-| Nghiệp vụ miền | `src/domain/loan-events.js` | Mẫu Observer phát và ghi thông báo với `event_key` cho bàn giao, trả một phần, hoàn tất, gia hạn và quá hạn. |
-| Nghiệp vụ miền | `src/domain/errors.js` | Định nghĩa `AppError` dùng chung cho domain và presentation. |
-| Ứng dụng | `src/application/loan-service.js` | Điều phối giao dịch cho `handoverLoan`, `returnLoanItems`, `requestExtension`, `reviewExtension`, `listMaintenance`, giữ tương thích ngược `requestLoan` và `changeLoan`. |
-| Trình bày HTTP | `src/presentation/http.js` | Định tuyến REST API mới, truyền payload mở rộng cho `/actions`, giới hạn JSON 32 KB và ánh xạ lỗi `AppError`. |
-| Giao diện | `web/index.html`, `web/styles.css`, `web/app.js` | Màn hình theo dõi hạn trả có bộ lọc trạng thái, 4 modal tác nghiệp, form mượn nhiều thiết bị và danh sách chờ bảo trì cho thủ kho. |
-| Kiểm thử | `test/bao-workflows.test.js` | 11 test case đơn vị và tích hợp HTTP chạy trên `node:test` với tệp SQLite tạm. |
+| Dữ liệu (MongoDB) | `src/data/mongo-loan-repository.js`, `src/data/mongo-mappers.js`, `src/data/mongo-seed.js` | Kho dữ liệu chính trên MongoDB (`kho_thiet_bi`) quản lý 10 collection (`counters`, `equipment`, `equipment_units`, `loans`, `loan_items`, `loan_extensions`, `maintenance_records`, `loan_history`, `loan_reminders`, `notifications`), tách riêng ánh xạ DTO (`mongo-mappers.js`) và khởi tạo dữ liệu mẫu an toàn (`mongo-seed.js`), đọc trực tiếp `accounts` và chạy giao dịch ACID qua `AsyncLocalStorage` + `withTransaction`. |
+| Dữ liệu (MongoDB) | `src/data/mongo-account-repository.js` | Kết nối MongoDB Atlas qua `connectMongo(uri, dbName)`, khởi tạo đồng thời kho tài khoản (`accounts`, `sessions`, `account_audit`) và `MongoLoanRepository`. |
+| Dữ liệu (SQLite) | `src/data/schema.sql`, `src/data/migrations.js`, `src/data/seed.js`, `src/data/sqlite-repository.js` | Duy trì lược đồ, migration và kho SQLite tương thích cho các bộ kiểm thử đơn vị và tích hợp ngoại tuyến. |
+| Nghiệp vụ miền | `src/domain/due-date-strategy.js` | Mẫu Strategy (`DueDateStrategy`, `ShortLoanStrategy`, `StandardLoanStrategy`, `DueDateCalculator`) và Factory Method (`DueDateStrategyFactory`) tính hạn trả 3 ngày hoặc 7 ngày và chọn hạn ngắn nhất cho phiếu đa nhóm. |
+| Nghiệp vụ miền | `src/domain/loan-state.js` | Mẫu State (`LoanState` và 6 lớp trạng thái cụ thể) cùng Factory Method (`LoanStateFactory`) kiểm soát chuyển trạng thái và phân quyền (bao gồm hủy phiếu đã duyệt của thủ kho). |
+| Nghiệp vụ miền | `src/domain/loan-request-adapter.js` | Mẫu Adapter (`LoanRequestAdapter`, `HandoverPayloadAdapter`, `ReturnPayloadAdapter`) chuyển đổi payload API kiểu cũ sang cấu trúc phiếu nhiều thiết bị mới. |
+| Nghiệp vụ miền | `src/domain/loans.js` | Kiểm tra hợp lệ đầu vào cho bàn giao, nhận trả, gia hạn (tách nhỏ theo từng thiết bị), phân loại lỗi bảo trì và hàm tính `summary`. |
+| Nghiệp vụ miền | `src/domain/loan-events.js` | Mẫu Observer (`LoanEvents`, `NotificationObserver`) và Factory Method (`NotificationFactory`) ghi thông báo với `event_key` cho duyệt, từ chối, hủy, bàn giao, trả một phần, hoàn tất, nhắc trước hạn 24 giờ, gia hạn và quá hạn. |
+| Nghiệp vụ miền | `src/domain/errors.js` | Định nghĩa `AppError` dùng chung cho domain, data và presentation. |
+| Ứng dụng | `src/application/loan-service.js` | Mẫu Facade và Dependency Injection điều phối bất đồng bộ (`async/await`) cho `handoverLoan`, `returnLoanItems`, `requestExtension`, `reviewExtension`, `listMaintenance`, `getLoan`, đồng bộ nhắc hạn và báo cáo cùng `ReminderService` và `ReportService`. |
+| Trình bày HTTP | `src/presentation/http.js`, `src/server.js` | Định tuyến REST API, kết hợp chuỗi xác thực `Chain of Responsibility`, log debug tùy chọn (`DEBUG=1`) và khởi chạy máy chủ hợp nhất 100% trên MongoDB. |
+| Giao diện | `web/index.html`, `web/styles.css`, `web/app.js`, `web/bao-workflows.js` | Màn hình theo dõi hạn trả có bộ lọc trạng thái, tách riêng 4 hộp thoại tác nghiệp của Bảo sang `web/bao-workflows.js`, form mượn nhiều thiết bị và danh sách chờ bảo trì cho thủ kho. |
+| Kiểm thử | `test/bao-workflows.test.js`, `test/mongo-loan-repository.test.js` | 15 test case trên SQLite và 5 test case chuyên biệt cho `MongoLoanRepository` (4 bài chạy giả lập MongoDB đầy đủ gồm cả nhắc hạn/báo cáo của Vũ + 1 bài kiểm thử trực tiếp MongoDB Atlas trên DB tạm cô lập). |
 
 ## Quy tắc nghiệp vụ và design pattern
 
@@ -35,12 +36,12 @@ stateDiagram-v2
 
 ### Strategy tính hạn trả và ngày gia hạn
 
-`src/domain/due-date-strategy.js` định nghĩa `FixedDaysDueDateStrategy`:
+`src/domain/due-date-strategy.js` định nghĩa lớp cơ sở `DueDateStrategy`, `DueDateStrategyFactory` và `DueDateCalculator`:
 
-- `shortLoanStrategy` (3 ngày): áp dụng cho nhóm `imaging` và `audio`.
-- `standardLoanStrategy` (7 ngày): áp dụng cho nhóm `accessories` và `storage`.
+- `ShortLoanStrategy` (3 ngày): áp dụng cho nhóm `imaging` và `audio`.
+- `StandardLoanStrategy` (7 ngày): áp dụng cho nhóm `accessories` và `storage`.
 
-Khi phiếu gồm nhiều nhóm thiết bị, `resolveLoanDueDateStrategy(categories)` chọn chiến lược có số ngày nhỏ nhất. Quy tắc này áp dụng tại hai thời điểm:
+Khi phiếu gồm nhiều nhóm thiết bị, `DueDateCalculator.resolveStrategy(categories)` chọn chiến lược có số ngày nhỏ nhất. Quy tắc này áp dụng tại hai thời điểm:
 
 1. Xác nhận bàn giao (`handoverLoan`): `dueAt` tính từ thời điểm bàn giao cộng số ngày ngắn nhất của các thiết bị trên phiếu.
 2. Gửi yêu cầu gia hạn (`requestExtension`): `extraDays` lấy cùng mức ngắn nhất của phiếu và `proposedDueAt = dueAt + extraDays`.
@@ -82,26 +83,32 @@ Khi phiếu gồm nhiều nhóm thiết bị, `resolveLoanDueDateStrategy(catego
 | `extension_rejected` | Sinh viên | `extension_rejected:<extId>` | Thủ kho từ chối gia hạn, kèm lý do nếu có. |
 | `overdue` | Sinh viên | `overdue` | Kiểm tra quá hạn (idempotent khi chạy lặp lại). |
 
-## Lược đồ dữ liệu và migration
+## Lược đồ dữ liệu trên MongoDB và SQLite
 
-### Các bảng mới và cột mở rộng
+### Các collection trên MongoDB (`kho_thiet_bi`)
 
-- `equipment_units(id, code, equipment_id, status, condition_note, updated_at)`: lưu từng chiếc vật lý với 5 trạng thái `available`, `reserved`, `borrowed`, `maintenance`, `retired`. Tồn khả dụng của mỗi loại thiết bị được tính bằng số dòng có `status = 'available'`.
-- `loan_lines(id, loan_id, equipment_id, quantity)`: lưu các dòng yêu cầu trên phiếu (hỗ trợ nhiều loại và số lượng > 1 ngay từ bước `pending`).
-- `loan_items(id, loan_id, equipment_id, unit_id, status, handover_*, return_*)`: lưu từng chiếc vật lý đã gán cho phiếu kèm kết quả kiểm tra lúc bàn giao và lúc nhận trả.
-- `loan_extensions(id, loan_id, requested_by, reason, extra_days, previous_due_at, proposed_due_at, status, reviewed_by, review_note, created_at, reviewed_at)`: lưu lịch sử yêu cầu và kết quả xét duyệt gia hạn.
-- `maintenance_records(id, unit_id, loan_id, loan_item_id, issue_type, description, status, reported_by, reported_at, resolved_at)`: hàng đợi thiết bị hỏng hoặc thiếu phụ kiện đầu ra cho phân hệ bảo trì.
-- `loans`: bổ sung `original_due_at`, `handed_over_at`, `returned_at`.
-- `notifications`: bổ sung `event_key` với ràng buộc `UNIQUE (loan_id, event_key)`.
+Khi chạy máy chủ bằng `npm.cmd start`, toàn bộ dữ liệu của phân hệ Bảo và luồng mượn trả nằm chung cơ sở dữ liệu MongoDB (`MONGODB_DB=kho_thiet_bi`) cùng với các collection `accounts`, `sessions`, `account_audit` của Minh:
 
-### Nâng cấp cơ sở dữ liệu cũ
+| Collection | Khóa `_id` | Mục đích và ràng buộc chính |
+| --- | --- | --- |
+| `counters` | Chuỗi tên bảng (`loans`, `loan_items`...) | Sinh ID số nguyên dương tăng dần nguyên tử (`findOneAndUpdate` + `$inc`) để giữ tương thích tuyến API `/api/loans/:id` và `/api/loans/:id/extensions/:extensionId/review`. |
+| `equipment` | Chuỗi mã loại (`TB-001`..`TB-004`) | Danh mục loại thiết bị (`name`, `category`, `description`, `photo`, `quantity`). |
+| `equipment_units` | Số nguyên | Từng chiếc thiết bị vật lý (`code` duy nhất: `CAM-001..005`, `GMB-001..003`, `AUD-001`, `SSD-001..004`), trạng thái `available`, `reserved`, `borrowed`, `maintenance`, `retired`. |
+| `loans` | Số nguyên | Phiếu mượn gắn trực tiếp `userId` từ collection `accounts`, nhúng mảng `lines` (`equipmentId`, `quantity`) và các mốc `dueAt`, `originalDueAt`, `handedOverAt`, `returnedAt`. |
+| `loan_items` | Số nguyên | Từng chiếc vật lý đã cấp phát cho phiếu kèm kết quả kiểm tra bàn giao (`handover*`) và nhận trả (`return*`). Có partial unique index trên `unitId` khi `status` thuộc `['reserved', 'borrowed']` để chặn giữ chỗ hoặc cho mượn trùng chiếc vật lý. |
+| `loan_extensions` | Số nguyên | Yêu cầu gia hạn (`reason`, `extraDays`, `previousDueAt`, `proposedDueAt`, `status`, `reviewedBy`, `reviewNote`). |
+| `maintenance_records` | Số nguyên | Hàng đợi thiết bị hỏng hoặc thiếu phụ kiện (`issueType`: `damaged`, `missing_accessories`, `both`; `status`: `pending`, `in_progress`, `resolved`) kết nối sang phân hệ bảo trì của Nam. |
+| `loan_history` | Số nguyên | Lịch sử các thao tác trên phiếu (`actorId`, `action`, `fromStatus`, `toStatus`, `note`, `occurredAt`). |
+| `loan_reminders` | Số nguyên | Lưu dấu nhắc hạn (`loanId`, `reminderType`, `dueAt`, `sentAt`) với unique index `(loanId, reminderType, dueAt)` phục vụ nhắc trước hạn 24 giờ và quá hạn idempotent của Vũ. |
+| `notifications` | Số nguyên | Thông báo của người dùng với unique index `(loanId, eventKey)` chống gửi trùng (đặc biệt khi chạy `overdue-check` hoặc `reminders/check` nhiều lần). |
 
-`migrateDatabase` trong `src/data/migrations.js` chạy tự động trong một giao dịch khi khởi tạo `SqliteRepository`:
+- **Giao dịch nguyên tử (ACID):** `MongoLoanRepository.transaction(work)` dùng `AsyncLocalStorage` truyền `ClientSession` vào mọi truy vấn bên trong `client.withSession(...)` và `session.withTransaction(...)`. Khi hai thủ kho duyệt đồng thời tranh chiếc cuối cùng hoặc thiếu tồn, giao dịch rollback toàn bộ thay đổi trên `equipment_units`, `loans`, `loan_items`, `loan_history` và trả `409 Conflict`.
+- **Đồng bộ tài khoản:** `MongoLoanRepository` đọc trực tiếp từ collection `accounts` của Minh (fallback sang `users` nếu chỉ chạy độc lập) nên tên người mượn, tên thủ kho bàn giao/nhận trả/duyệt gia hạn luôn nhất quán kể cả khi tài khoản bị khóa hoặc đổi vai trò.
+- **Khởi tạo dữ liệu mẫu an toàn:** `MongoLoanRepository.seedDemo()` kiểm tra `equipment.countDocuments()`. Nếu đã có dữ liệu thì bỏ qua ngay, không ghi đè dữ liệu hiện hữu trên Atlas.
 
-1. Thêm 3 cột vòng đời vào `loans` nếu chưa tồn tại.
-2. Nâng cấp `notifications` sang cấu trúc có `event_key` (gán `event_key = type` cho dữ liệu cũ) mà không làm mất thông báo hiện có.
-3. Sinh đủ mã thiết bị vật lý theo `equipment.quantity` (`TB-001` -> `CAM-001..005`, `TB-002` -> `GMB-001..003`, `TB-003` -> `AUD-001`, `TB-004` -> `SSD-001..004`).
-4. Backfill `loan_lines` và cấp phát `loan_items` cho các phiếu `approved` và `borrowed` đã có sẵn từ bộ khung cũ.
+### Lược đồ SQLite và migration tương thích
+
+`SqliteRepository` (`src/data/sqlite-repository.js`), `schema.sql` và `migrateDatabase` (`src/data/migrations.js`) tiếp tục được duy trì cùng interface với `MongoLoanRepository` để chạy bộ kiểm thử đơn vị và nâng cấp cơ sở dữ liệu SQLite cũ mà không làm mất phiếu hay thông báo.
 
 ## Hợp đồng HTTP API
 
@@ -151,24 +158,33 @@ Cookie: kho_session=<phiên đăng nhập thủ kho>
 
 ## Điểm tích hợp với các thành viên
 
-- **Nam (Danh mục, tồn kho và bảo trì):** dùng trực tiếp bảng `equipment_units` (đủ 5 trạng thái) và đọc/cập nhật bảng `maintenance_records` (`pending` -> `in_progress` -> `resolved`). Khi Nam đưa thiết bị từ `maintenance` về `available`, truy vấn tồn khả dụng trong `SqliteRepository` tự phản ánh tăng 1 chiếc.
-- **Chương (Yêu cầu mượn, duyệt phiếu và giữ chỗ):** tái sử dụng cấu trúc `loan_lines`, `loan_items` và các hàm kiểm tra chuyển trạng thái trong `src/domain/loans.js` (`nextLoanStatus`, `validateHandoverInput`, `validateReturnInput`).
-- **Vũ (Thông báo, báo cáo và giao diện dùng chung):** mở rộng subscriber trên `LoanEvents` để tiêu thụ các sự kiện `item_returned`, `extension_requested`, `extension_approved`, `extension_rejected` và truy vấn dữ liệu quá hạn theo `loans` + `loan_items`.
-- **Minh (Tài khoản, phân quyền và tích hợp)** xác thực danh tính từ phiên đăng nhập. `LoanService` kiểm tra quyền theo `user.id` và `user.role`.
+- **Nam (Danh mục, tồn kho và bảo trì):** dùng trực tiếp collection `equipment_units` (đủ 5 trạng thái) và đọc/cập nhật collection `maintenance_records` (`pending` -> `in_progress` -> `resolved`) trên cùng DB `kho_thiet_bi`. Khi Nam đưa thiết bị từ `maintenance` về `available`, truy vấn tồn khả dụng trong `MongoLoanRepository` tự phản ánh tăng 1 chiếc.
+- **Chương (Yêu cầu mượn, duyệt phiếu và giữ chỗ):** dùng chung `loans` (có mảng `lines`), `loan_items`, `loan_history`, quyền hủy phiếu `approved` của thủ kho và các hàm kiểm tra chuyển trạng thái trong `src/domain/loans.js` (`nextLoanStatus`, `validateHandoverInput`, `validateReturnInput`).
+- **Vũ (Thông báo, báo cáo và giao diện dùng chung):** mở rộng subscriber trên `LoanEvents` để tiêu thụ các sự kiện `item_returned`, `extension_requested`, `extension_approved`, `extension_rejected` và truy vấn dữ liệu quá hạn từ `loans` + `loan_items`.
+- **Minh (Tài khoản, phân quyền và tích hợp):** dùng chung kết nối MongoDB Atlas từ `connectMongo`, xác thực qua cookie `kho_session` và `Chain of Responsibility`; `MongoLoanRepository` đọc trực tiếp thông tin người dùng từ collection `accounts`.
 
 ## Kiểm thử và xác minh
 
-Chạy bộ kiểm thử tự động (không cần cài gói npm):
+Cài gói phụ thuộc và chạy toàn bộ bộ kiểm thử tự động:
 
 ```powershell
+npm.cmd ci
 npm.cmd test
 ```
 
-Bộ kiểm thử trong `test/bao-workflows.test.js` xác minh 11 kịch bản gồm:
+Các bộ kiểm thử liên quan đến phân hệ Bảo gồm:
 
-1. Strategy hạn trả 3 ngày / 7 ngày, chọn hạn ngắn nhất cho phiếu đa nhóm và từ chối nhóm không hợp lệ.
-2. Nâng cấp cơ sở dữ liệu từ lược đồ `main` cũ mà không mất phiếu hoặc thông báo.
-3. Bàn giao phiếu đa nhóm kèm kiểm tra phụ kiện/tình trạng và tranh chấp duyệt chiếc cuối cùng (`409`).
-4. Quy trình gia hạn: chặn khi quá hạn, chặn trùng yêu cầu chờ duyệt, từ chối cho phép gửi lại trước hạn, duyệt cộng ngày theo Strategy và chặn duyệt lần thứ hai.
-5. Tiêu chí nghiệm thu trả từng chiếc: trả 1 chiếc tốt làm tồn khả dụng tăng 1; trả chiếc còn lại hỏng làm phiếu chuyển `returned` và đưa vào `maintenance_records`; trả thiếu phụ kiện chuyển `maintenance` và tự đóng yêu cầu gia hạn đang chờ.
-6. Phiếu trả một phần quá hạn vẫn kích hoạt cảnh báo quá hạn idempotent và luồng HTTP API đầu cuối kèm phân quyền `403`.
+- `test/bao-workflows.test.js` (15 kịch bản trên `SqliteRepository` tạm):
+  1. Strategy hạn trả 3 ngày / 7 ngày, chọn hạn ngắn nhất cho phiếu đa nhóm và từ chối nhóm không hợp lệ.
+  2. Unit test trực tiếp các lớp OOP cho Factory Method, State, Strategy, Adapter và Observer.
+  3. Nâng cấp cơ sở dữ liệu từ lược đồ `main` cũ mà không mất phiếu hoặc thông báo.
+  4. Bàn giao phiếu đa nhóm kèm kiểm tra phụ kiện/tình trạng và tranh chấp duyệt chiếc cuối cùng (`409`).
+  5. Quy trình gia hạn: chặn khi quá hạn, chặn trùng yêu cầu chờ duyệt, từ chối cho phép gửi lại trước hạn, duyệt cộng ngày theo Strategy và chặn duyệt lần thứ hai.
+  6. Tiêu chí nghiệm thu trả từng chiếc: trả 1 chiếc tốt làm tồn khả dụng tăng 1; trả chiếc còn lại hỏng làm phiếu chuyển `returned` và đưa vào `maintenance_records`; trả thiếu phụ kiện chuyển `maintenance` và tự đóng yêu cầu gia hạn đang chờ.
+  7. Phiếu trả một phần quá hạn vẫn kích hoạt cảnh báo quá hạn idempotent và luồng HTTP API đầu cuối kèm phân quyền `403`.
+- `test/mongo-loan-repository.test.js` (5 kịch bản trên `MongoLoanRepository`):
+  1. Khởi tạo `seedDemo()` idempotent và đọc tên tài khoản trực tiếp từ collection `accounts` (kể cả khi tài khoản bị khóa).
+  2. Luồng nghiệm thu Bảo đầy đủ qua cookie đăng nhập Minh trên MongoDB: bàn giao đa nhóm (3 ngày) -> gia hạn -> trả 1 chiếc tốt (+1 tồn) và 1 chiếc hỏng (tạo bản ghi `maintenance_records`).
+  3. Giao dịch MongoDB rollback sạch khi tranh chấp chiếc cuối cùng, hủy phiếu đã duyệt giải phóng thiết bị về `available` và kiểm tra quá hạn idempotent qua unique index `(loanId, eventKey)`.
+  4. Tích hợp nhắc hạn (`loan_reminders`), thông báo chưa đọc, đánh dấu đọc từng mục, báo cáo JSON/CSV của Vũ trên `MongoLoanRepository` và phục vụ tệp `/bao-workflows.js`.
+  5. Bài kiểm thử kết nối trực tiếp MongoDB Atlas (`.env`) trên một DB tạm cô lập rồi xóa sạch sau khi chạy (tự bỏ qua có giải thích nếu máy chưa được cấp quyền IP Access List trên Atlas).

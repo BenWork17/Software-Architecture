@@ -12,41 +12,8 @@ function parsePositiveInt(raw, fallback, { min = 1, max = 100 } = {}) {
   return Math.min(max, Math.max(min, parsed));
 }
 
-function hydrateEquipmentUnits(database, equipmentIds) {
-  if (!equipmentIds.length) return new Map();
-  const placeholders = equipmentIds.map(() => '?').join(', ');
-  const rows = database.prepare(`
-    SELECT eu.id, eu.code, eu.equipment_id AS equipmentId, eu.status,
-           eu.condition_note AS conditionNote, eu.updated_at AS updatedAt,
-           (
-             SELECT m.id FROM maintenance_records m
-             WHERE m.unit_id = eu.id AND m.status IN ('pending', 'in_progress')
-             ORDER BY m.reported_at DESC, m.id DESC
-             LIMIT 1
-           ) AS openMaintenanceId,
-           (
-             SELECT m.status FROM maintenance_records m
-             WHERE m.unit_id = eu.id AND m.status IN ('pending', 'in_progress')
-             ORDER BY m.reported_at DESC, m.id DESC
-             LIMIT 1
-           ) AS openMaintenanceStatus
-    FROM equipment_units eu
-    WHERE eu.equipment_id IN (${placeholders})
-    ORDER BY eu.code ASC
-  `).all(...equipmentIds);
-
-  const byEquipment = new Map();
-  for (const row of rows) {
-    const list = byEquipment.get(row.equipmentId) ?? [];
-    list.push(row);
-    byEquipment.set(row.equipmentId, list);
-  }
-  return byEquipment;
-}
-
 export function registerCatalogQueries(queryBus, repository) {
-  queryBus.register(QUERIES.SEARCH_CATALOG, (params = {}) => {
-    const db = repository.database;
+  queryBus.register(QUERIES.SEARCH_CATALOG, async (params = {}) => {
     const rawQuery = normalizeSearchText(params.q);
     const category = params.category && params.category !== 'all' ? String(params.category).trim() : 'all';
     const unitStatus = params.unitStatus && params.unitStatus !== 'all' ? String(params.unitStatus).trim() : 'all';
@@ -64,8 +31,8 @@ export function registerCatalogQueries(queryBus, repository) {
       throw new AppError(400, 'Bộ lọc khả dụng không hợp lệ.');
     }
 
-    const allEquipment = repository.listEquipment();
-    const unitsByEquipment = hydrateEquipmentUnits(db, allEquipment.map((item) => item.id));
+    const allEquipment = await repository.listEquipment();
+    const unitsByEquipment = await repository.listUnitsByEquipmentIds(allEquipment.map((item) => item.id));
 
     const summary = {
       totalCatalogs: allEquipment.length,
@@ -134,16 +101,16 @@ export function registerCatalogQueries(queryBus, repository) {
     };
   });
 
-  queryBus.register(QUERIES.GET_EQUIPMENT_DETAIL, (params = {}) => {
+  queryBus.register(QUERIES.GET_EQUIPMENT_DETAIL, async (params = {}) => {
     const id = String(params.id ?? '').trim().toUpperCase();
     if (!id) throw new AppError(400, 'Thiếu mã loại thiết bị.');
 
-    const equipment = repository.findEquipment(id);
+    const equipment = await repository.findEquipment(id);
     if (!equipment) {
       throw new AppError(404, `Không tìm thấy loại thiết bị ${id}.`);
     }
 
-    const unitsMap = hydrateEquipmentUnits(repository.database, [equipment.id]);
+    const unitsMap = await repository.listUnitsByEquipmentIds([equipment.id]);
     return {
       ...equipment,
       units: unitsMap.get(equipment.id) ?? [],

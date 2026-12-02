@@ -1,4 +1,4 @@
-import { notificationObserver } from '../domain/loan-events.js';
+import { NotificationObserver } from '../domain/loan-events.js';
 import { backfillLoanHistory, unitCodePrefix } from './migrations.js';
 
 const items = [
@@ -118,13 +118,13 @@ export function seedDatabase(database, repository) {
     insertLoan.run(5, 'TB-004', 'demo-student', 'Sao lưu tư liệu bài tập.', 'pending', date(0), date(0), null, null, null, null);
     insertLine.run(5, 'TB-004', 1);
 
-    const notify = notificationObserver(repository);
+    const observer = new NotificationObserver(repository);
     const loan1 = repository.findLoan(1);
-    notify({ type: 'borrowed', loan: loan1, occurredAt: loan1.handedOverAt });
+    observer.update({ type: 'borrowed', loan: loan1, occurredAt: loan1.handedOverAt });
 
     const loan4 = repository.findLoan(4);
     const extension4 = repository.findExtension(4, Number(extResult.lastInsertRowid));
-    notify({ type: 'extension_requested', loan: loan4, extension: extension4, occurredAt: extension4.createdAt });
+    observer.update({ type: 'extension_requested', loan: loan4, extension: extension4, occurredAt: extension4.createdAt });
     backfillLoanHistory(database);
   });
 }

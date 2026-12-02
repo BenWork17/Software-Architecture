@@ -1,13 +1,13 @@
 # Tài liệu phân hệ Danh mục, Tồn kho và Bảo trì (Nam)
 
-Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) và tích hợp trực tiếp với [phân hệ Bàn giao, Gia hạn và Nhận trả của Bảo](BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md) theo mô hình kiến trúc **CQRS (Command Query Responsibility Segregation)** ở mức module (*In-process CQRS* trên SQLite).
+Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) và tích hợp trực tiếp với [phân hệ Bàn giao, Gia hạn và Nhận trả của Bảo](BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md) theo mô hình kiến trúc **CQRS (Command Query Responsibility Segregation)** ở mức module (*In-process CQRS* kết hợp **Repository Pattern**), chạy thống nhất trên **MongoDB** (`MongoLoanRepository`) khi vận hành và vẫn tương thích **SQLite** (`SqliteRepository`) cho kiểm thử ngoại tuyến / nâng cấp dữ liệu cũ.
 
 ## 1. Tại sao áp dụng CQRS cho phân hệ của Nam?
 
 Phân hệ Kho của Nam có sự bất đối xứng rõ rệt giữa **nhánh Ghi (Commands)** và **nhánh Đọc (Queries)**:
 
-- **Command Side (Write Model — Giao dịch nguyên tử `BEGIN IMMEDIATE`):** Đảm bảo toàn vẹn dữ liệu khi thêm/sửa/tạm ngừng cho mượn danh mục, thêm/cập nhật từng thiết bị vật lý, kiểm soát luật chuyển đổi 5 trạng thái và xác nhận hoàn tất bảo trì đưa thiết bị về kho.
-- **Query Side (Read Model / Projection — Tối ưu đọc đa bảng):** Tách riêng toàn bộ truy vấn tra cứu phức tạp (tìm theo tên không dấu, mã loại, mã từng chiếc; lọc nhóm, tình trạng, khả dụng; phân trang), tính tồn khả dụng động trực tiếp từ `equipment_units` và tổng hợp dòng thời gian lịch sử từng chiếc từ nhiều bảng (`loan_items` + `loans` + `maintenance_records` + `unit_status_logs` + `users`).
+- **Command Side (Write Model — Giao dịch nguyên tử MongoDB Session Transaction / SQLite `BEGIN IMMEDIATE`):** Đảm bảo toàn vẹn dữ liệu khi thêm/sửa/tạm ngừng cho mượn danh mục, thêm/cập nhật từng thiết bị vật lý, kiểm soát luật chuyển đổi 5 trạng thái và xác nhận hoàn tất bảo trì đưa thiết bị về kho.
+- **Query Side (Read Model / Projection — Tối ưu đọc đa collection/bảng):** Tách riêng toàn bộ truy vấn tra cứu phức tạp (tìm theo tên không dấu, mã loại, mã từng chiếc; lọc nhóm, tình trạng, khả dụng; phân trang), tính tồn khả dụng động trực tiếp từ `equipment_units` và tổng hợp dòng thời gian lịch sử từng chiếc từ nhiều collection/bảng (`loan_items` + `loans` + `maintenance_records` + `unit_status_logs` + `accounts`/`users`).
 
 ```mermaid
 flowchart LR
@@ -20,14 +20,14 @@ flowchart LR
     CBUS --> MC["MaintenanceCommands"]
 
     CC & UC & MC --> DOM["Inventory Domain Rules"]
-    CC & UC & MC --> TX["SQLite Write Transaction"]
+    CC & UC & MC --> REPO["Repository (MongoLoanRepository / SqliteRepository)"]
 
     QBUS --> CQ["SearchCatalog / EquipmentDetail"]
     QBUS --> MQ["ListMaintenance / Detail"]
     QBUS --> HQ["GetUnitHistory Projection"]
 
-    CQ & MQ & HQ --> DB[("SQLite")]
-    TX --> DB
+    CQ & MQ & HQ --> REPO
+    REPO --> DB[("MongoDB / SQLite")]
 ```
 
 ## 2. Cấu trúc mã nguồn
@@ -44,7 +44,7 @@ flowchart LR
 | CQRS Queries | `src/inventory/cqrs/queries/catalog-queries.js` | `SearchCatalog` (tìm tên/mã loại/mã chiếc, lọc nhóm/tình trạng/khả dụng, phân trang), `GetEquipmentDetail`. |
 | CQRS Queries | `src/inventory/cqrs/queries/maintenance-queries.js` | `ListMaintenanceRecords`, `GetMaintenanceDetail`. |
 | CQRS Queries | `src/inventory/cqrs/queries/unit-history-queries.js` | `GetEquipmentUnitHistory` — dựng timeline tổng hợp lượt mượn, ghi nhận hỏng, phiếu bảo trì và cập nhật trạng thái cho từng chiếc. |
-| CSDL & Migration | `src/data/schema.sql`, `src/data/migrations.js` | Bổ sung `equipment.storage_location`, `equipment.is_borrowing_paused`, bảng `unit_status_logs` và mở rộng `maintenance_records` (`ticket_code`, `started_at`, `handled_by`, `resolution_note`, `outcome`, cho phép bảo trì chủ động tại kho). |
+| CSDL & Repository | `src/data/mongo-loan-repository.js`, `src/data/mongo-mappers.js`, `src/data/mongo-seed.js`, `src/data/sqlite-repository.js`, `src/data/schema.sql`, `src/data/migrations.js` | Cài đặt giao diện Repository thống nhất trên MongoDB (chạy thật) và SQLite (kiểm thử / migration cũ): hỗ trợ `storageLocation`, `isBorrowingPaused`, collection/bảng `unit_status_logs`, mở rộng `maintenance_records` (`ticketCode`, `startedAt`, `handledBy`, `resolutionNote`, `outcome`, partial unique index cho bảo trì chủ động). |
 
 ## 3. Hợp đồng HTTP API (Phân hệ Nam)
 

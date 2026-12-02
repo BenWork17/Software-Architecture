@@ -1,68 +1,16 @@
 import { AppError } from '../../../domain/errors.js';
 import { assertStaffOrAdmin, QUERIES } from '../bus.js';
-import { findUnitByRef } from '../commands/unit-commands.js';
 
 export function registerUnitHistoryQueries(queryBus, repository) {
-  queryBus.register(QUERIES.GET_EQUIPMENT_UNIT_HISTORY, (params = {}, { user }) => {
+  queryBus.register(QUERIES.GET_EQUIPMENT_UNIT_HISTORY, async (params = {}, { user }) => {
     assertStaffOrAdmin(user, 'Chỉ thủ kho và quản trị viên có quyền xem chi tiết lịch sử từng thiết bị vật lý.');
 
-    const db = repository.database;
-    const unit = findUnitByRef(db, params.unitRef);
+    const unit = await repository.findUnitByRef(params.unitRef);
     if (!unit) {
       throw new AppError(404, 'Không tìm thấy mã thiết bị vật lý.');
     }
 
-    const loans = db.prepare(`
-      SELECT li.id AS loanItemId, li.loan_id AS loanId, li.status AS itemStatus,
-             li.handover_accessories_ok AS handoverAccessoriesOk,
-             li.handover_condition AS handoverCondition,
-             li.handover_note AS handoverNote,
-             li.handed_over_at AS handedOverAt,
-             li.return_accessories_status AS returnAccessoriesStatus,
-             li.return_condition AS returnCondition,
-             li.return_note AS returnNote,
-             li.returned_at AS returnedAt,
-             l.purpose, l.status AS loanStatus, l.created_at AS loanCreatedAt, l.due_at AS dueAt,
-             b.name AS borrowerName,
-             hs.name AS handedOverByName,
-             rs.name AS returnedByName
-      FROM loan_items li
-      JOIN loans l ON l.id = li.loan_id
-      JOIN users b ON b.id = l.borrower_id
-      LEFT JOIN users hs ON hs.id = li.handed_over_by
-      LEFT JOIN users rs ON rs.id = li.returned_by
-      WHERE li.unit_id = ?
-      ORDER BY COALESCE(li.handed_over_at, l.created_at) DESC, li.id DESC
-    `).all(unit.id).map((row) => ({
-      ...row,
-      handoverAccessoriesOk: row.handoverAccessoriesOk === null ? null : Boolean(row.handoverAccessoriesOk),
-    }));
-
-    const maintenanceRecords = db.prepare(`
-      SELECT m.id, m.ticket_code AS ticketCode, m.loan_id AS loanId, m.loan_item_id AS loanItemId,
-             m.issue_type AS issueType, m.description, m.status,
-             m.reported_by AS reportedBy, m.reported_at AS reportedAt,
-             m.started_at AS startedAt, m.handled_by AS handledBy,
-             m.resolution_note AS resolutionNote, m.outcome, m.resolved_at AS resolvedAt,
-             r.name AS reportedByName, h.name AS handledByName, b.name AS borrowerName
-      FROM maintenance_records m
-      JOIN users r ON r.id = m.reported_by
-      LEFT JOIN users h ON h.id = m.handled_by
-      LEFT JOIN loans l ON l.id = m.loan_id
-      LEFT JOIN users b ON b.id = l.borrower_id
-      WHERE m.unit_id = ?
-      ORDER BY m.reported_at DESC, m.id DESC
-    `).all(unit.id);
-
-    const statusLogs = db.prepare(`
-      SELECT s.id, s.from_status AS fromStatus, s.to_status AS toStatus,
-             s.note, s.actor_id AS actorId, s.created_at AS createdAt,
-             u.name AS actorName
-      FROM unit_status_logs s
-      LEFT JOIN users u ON u.id = s.actor_id
-      WHERE s.unit_id = ?
-      ORDER BY s.created_at DESC, s.id DESC
-    `).all(unit.id);
+    const { loans, maintenanceRecords, statusLogs } = await repository.getUnitHistoryRecords(unit.id);
 
     const damageReports = maintenanceRecords.filter(
       (record) => record.issueType !== 'preventive' || record.loanId !== null
@@ -178,7 +126,7 @@ export function registerUnitHistoryQueries(queryBus, repository) {
 
     return {
       unit,
-      equipment: repository.findEquipment(unit.equipmentId),
+      equipment: await repository.findEquipment(unit.equipmentId),
       stats: {
         loanCount: loans.length,
         damageReportCount: damageReports.length,
