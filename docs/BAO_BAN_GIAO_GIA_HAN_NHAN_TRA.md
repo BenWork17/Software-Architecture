@@ -1,6 +1,6 @@
 # Tài liệu phân hệ bàn giao, gia hạn và nhận trả thiết bị
 
-Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) để xử lý đầy đủ vòng đời sau duyệt của phiếu mượn theo từng thiết bị vật lý: xác nhận bàn giao kèm kiểm tra phụ kiện, tính hạn trả bằng mẫu Strategy cho phiếu nhiều nhóm, yêu cầu và xét duyệt gia hạn, nhận trả theo từng chiếc, chuyển thiết bị hỏng hoặc thiếu phụ kiện sang hàng đợi bảo trì và theo dõi hạn trả trên giao diện web.
+Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) để xử lý đầy đủ vòng đời sau duyệt của phiếu mượn theo từng thiết bị vật lý: xác nhận bàn giao kèm kiểm tra phụ kiện, tính hạn trả bằng mẫu Strategy cho phiếu nhiều nhóm, yêu cầu và xét duyệt gia hạn, nhận trả theo từng chiếc, chuyển thiết bị hỏng hoặc thiếu phụ kiện sang hàng đợi bảo trì và theo dõi hạn trả trên giao diện web. Để xem phân tích chi tiết kiến trúc phân lớp, mô hình dữ liệu và các design pattern kèm vị trí dòng mã nguồn, xem [DESIGN_PATTERNS_AND_ARCHITECTURE.md](DESIGN_PATTERNS_AND_ARCHITECTURE.md).
 
 ## Phạm vi và ánh xạ tệp nguồn
 
