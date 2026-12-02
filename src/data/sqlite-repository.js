@@ -53,6 +53,19 @@ export class SqliteRepository {
     return this.#database.prepare('SELECT id, name, role FROM users WHERE id = ?').get(`demo-${role}`);
   }
 
+  /**
+   * Bản sao danh tính từ MongoDB (nguồn chính của tài khoản) để các bảng phiếu giữ khóa ngoại
+   * và lịch sử phiếu vẫn hiện tên người dùng kể cả khi tài khoản bị khóa.
+   * Bảng users của SQLite chỉ có student/staff nên quản trị viên được lưu như staff.
+   */
+  upsertUser({ id, name, role }) {
+    const sqliteRole = role === 'student' ? 'student' : 'staff';
+    this.#database.prepare(`
+      INSERT INTO users (id, name, role) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role
+    `).run(id, name, sqliteRole);
+  }
+
   listEquipment() {
     return this.#database.prepare(`${equipmentQuery} ORDER BY e.id`).all();
   }
