@@ -24,6 +24,7 @@ const loanQuery = `
 
 export class SqliteRepository {
   #database;
+  #txQueue = Promise.resolve();
 
   constructor(filename) {
     this.#database = new DatabaseSync(filename);
@@ -41,10 +42,42 @@ export class SqliteRepository {
     this.#database.close();
   }
 
+  #runAsyncTransaction(work) {
+    const run = async () => {
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await work();
+        this.#database.exec('COMMIT');
+        return result;
+      } catch (error) {
+        this.#database.exec('ROLLBACK');
+        throw error;
+      }
+    };
+    const next = this.#txQueue.then(run, run);
+    this.#txQueue = next.catch(() => {});
+    return next;
+  }
+
   transaction(work) {
+    if (work.constructor?.name === 'AsyncFunction') {
+      return this.#runAsyncTransaction(work);
+    }
     this.#database.exec('BEGIN IMMEDIATE');
     try {
       const result = work();
+      if (result && typeof result.then === 'function') {
+        return result.then(
+          (value) => {
+            this.#database.exec('COMMIT');
+            return value;
+          },
+          (error) => {
+            this.#database.exec('ROLLBACK');
+            throw error;
+          }
+        );
+      }
       this.#database.exec('COMMIT');
       return result;
     } catch (error) {

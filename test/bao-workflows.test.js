@@ -9,11 +9,27 @@ import { describe, it } from 'node:test';
 import { LoanService } from '../src/application/loan-service.js';
 import { SqliteRepository } from '../src/data/sqlite-repository.js';
 import {
+  DueDateCalculator,
+  DueDateStrategyFactory,
+  ShortLoanStrategy,
+  StandardLoanStrategy,
   calculateDueDate,
   calculateLoanDurationDays,
   resolveLoanDueDateStrategy,
 } from '../src/domain/due-date-strategy.js';
-import { LoanEvents, notificationObserver } from '../src/domain/loan-events.js';
+import { LoanEvents, NotificationFactory, NotificationObserver } from '../src/domain/loan-events.js';
+import {
+  HandoverPayloadAdapter,
+  LoanRequestAdapter,
+  ReturnPayloadAdapter,
+} from '../src/domain/loan-request-adapter.js';
+import {
+  ApprovedState,
+  BorrowedState,
+  LoanStateFactory,
+  PendingState,
+  ReturnedState,
+} from '../src/domain/loan-state.js';
 import { createHttpHandler } from '../src/presentation/http.js';
 
 function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
@@ -23,7 +39,7 @@ function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
 
   const repository = new SqliteRepository(dbPath);
   const events = new LoanEvents();
-  events.subscribe(notificationObserver(repository));
+  events.subscribe(new NotificationObserver(repository));
   const service = new LoanService(repository, events, () => new Date(now));
 
   return {
@@ -32,8 +48,8 @@ function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
     repository,
     events,
     service,
-    student: service.getDemoUser('student'),
-    staff: service.getDemoUser('staff'),
+    student: repository.getDemoUser('student'),
+    staff: repository.getDemoUser('staff'),
     setNow(isoOrDate) {
       now = new Date(isoOrDate);
     },
@@ -70,6 +86,90 @@ describe('Strategy tính hạn trả đa nhóm thiết bị', () => {
   it('từ chối nhóm thiết bị không hợp lệ', () => {
     assert.throws(() => resolveLoanDueDateStrategy(['unknown']), { status: 400 });
     assert.throws(() => resolveLoanDueDateStrategy([]), { status: 400 });
+  });
+});
+
+describe('Kiểm thử trực tiếp các lớp Design Patterns chuẩn OOP (Factory Method, State, Strategy, Adapter, Observer)', () => {
+  it('DueDateStrategyFactory và DueDateCalculator tạo đúng lớp Concrete Strategy', () => {
+    assert.ok(DueDateStrategyFactory.create('imaging') instanceof ShortLoanStrategy);
+    assert.ok(DueDateStrategyFactory.create('storage') instanceof StandardLoanStrategy);
+
+    const calculator = new DueDateCalculator();
+    const strategy = calculator.resolveStrategy(['accessories', 'audio']);
+    assert.ok(strategy instanceof ShortLoanStrategy);
+    assert.equal(strategy.getDays(), 3);
+  });
+
+  it('LoanStateFactory trả về đúng lớp Concrete State và kiểm soát chuyển trạng thái', () => {
+    const staff = { id: 'demo-staff', role: 'staff' };
+    const student = { id: 'demo-student', role: 'student' };
+    const sampleLoan = { id: 1, borrowerId: 'demo-student', status: 'pending' };
+
+    const pending = LoanStateFactory.create('pending');
+    assert.ok(pending instanceof PendingState);
+    assert.equal(pending.approve(sampleLoan, staff), 'approved');
+    assert.equal(pending.cancel(sampleLoan, student), 'cancelled');
+    assert.throws(() => pending.handover(sampleLoan, staff), { status: 409 });
+
+    const approved = LoanStateFactory.create('approved');
+    assert.ok(approved instanceof ApprovedState);
+    assert.equal(approved.handover(sampleLoan, staff), 'borrowed');
+    assert.equal(approved.cancel(sampleLoan, staff), 'cancelled');
+    assert.throws(() => approved.cancel(sampleLoan, student), { status: 403 });
+    assert.throws(() => approved.returnItems(sampleLoan, staff), { status: 409 });
+
+    const borrowed = LoanStateFactory.create('borrowed');
+    assert.ok(borrowed instanceof BorrowedState);
+    assert.equal(borrowed.returnItems(sampleLoan, staff), 'returned');
+    assert.equal(borrowed.requestExtension(sampleLoan, student), 'borrowed');
+    assert.throws(() => borrowed.cancel(sampleLoan, staff), { status: 409 });
+
+    const returned = LoanStateFactory.create('returned');
+    assert.ok(returned instanceof ReturnedState);
+    assert.throws(() => returned.returnItems(sampleLoan, staff), { status: 409 });
+  });
+
+  it('Adapter chuyển đổi payload kiểu cũ sang định dạng nhiều thiết bị và kiểm tra từng chiếc', () => {
+    const adaptedRequest = LoanRequestAdapter.adapt({ equipmentId: 'TB-001', purpose: 'Quay bài tập' });
+    assert.deepEqual(adaptedRequest, {
+      purpose: 'Quay bài tập',
+      lines: [{ equipmentId: 'TB-001', quantity: 1 }],
+    });
+
+    const reserved = [{ id: 10 }, { id: 11 }];
+    const adaptedHandover = HandoverPayloadAdapter.adapt(reserved, {});
+    assert.equal(adaptedHandover.length, 2);
+    assert.equal(adaptedHandover[0].accessoriesOk, true);
+    assert.equal(adaptedHandover[0].condition, 'good');
+
+    const adaptedReturn = ReturnPayloadAdapter.adapt(reserved, {});
+    assert.equal(adaptedReturn.length, 2);
+    assert.equal(adaptedReturn[1].accessoriesStatus, 'complete');
+    assert.equal(adaptedReturn[1].condition, 'good');
+  });
+
+  it('LoanEvents hỗ trợ Observer object có phương thức update() và unsubscribe()', async () => {
+    const subject = new LoanEvents();
+    const received = [];
+    const customObserver = {
+      update(event) {
+        received.push(event.type);
+      },
+    };
+
+    subject.subscribe(customObserver);
+    await subject.publish({ type: 'borrowed' });
+    subject.unsubscribe(customObserver);
+    await subject.publish({ type: 'returned' });
+
+    assert.deepEqual(received, ['borrowed']);
+
+    const notice = NotificationFactory.create({
+      type: 'overdue',
+      loan: { id: 9, borrowerId: 'demo-student', equipmentName: 'Zoom H5', dueAt: '2026-12-01T08:00:00.000Z' },
+    });
+    assert.equal(notice.eventKey, 'overdue:2026-12-01T08:00:00.000Z');
+    assert.equal(notice.userId, 'demo-student');
   });
 });
 
@@ -128,7 +228,7 @@ describe('Nâng cấp cơ sở dữ liệu từ bộ khung cũ (main)', () => {
 });
 
 describe('Luồng bàn giao thiết bị & tranh chấp tồn kho', () => {
-  it('hiển thị mã thiết bị giữ chỗ, kiểm tra phụ kiện/tình trạng và tính hạn ngắn nhất cho phiếu đa nhóm', () => {
+  it('hiển thị mã thiết bị giữ chỗ, kiểm tra phụ kiện/tình trạng và tính hạn ngắn nhất cho phiếu đa nhóm', async () => {
     const ctx = createTempContext('2026-12-02T09:00:00.000Z');
     try {
       const before = ctx.repository.findLoan(3);
@@ -139,10 +239,10 @@ describe('Luồng bàn giao thiết bị & tranh chấp tồn kho', () => {
       );
 
       // Sinh viên không được bàn giao
-      assert.throws(() => ctx.service.handoverLoan(ctx.student, 3, {}), { status: 404 });
+      await assert.rejects(() => ctx.service.handoverLoan(ctx.student, 3, {}), { status: 404 });
 
       // Thiếu ghi chú khi trầy xước nhẹ bị từ chối
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.handoverLoan(ctx.staff, 3, {
           items: [
             { loanItemId: before.items[0].id, accessoriesOk: true, condition: 'good', note: '' },
@@ -153,7 +253,7 @@ describe('Luồng bàn giao thiết bị & tranh chấp tồn kho', () => {
       );
 
       // Bàn giao hợp lệ
-      const handedOver = ctx.service.handoverLoan(ctx.staff, 3, {
+      const handedOver = await ctx.service.handoverLoan(ctx.staff, 3, {
         items: [
           { loanItemId: before.items[0].id, accessoriesOk: true, condition: 'good', note: 'Đủ pin, sạc, nắp ống kính.' },
           { loanItemId: before.items[1].id, accessoriesOk: true, condition: 'minor_wear', note: 'Trầy nhẹ phần tay cầm.' },
@@ -161,32 +261,31 @@ describe('Luồng bàn giao thiết bị & tranh chấp tồn kho', () => {
       });
 
       assert.equal(handedOver.status, 'borrowed');
-      assert.equal(handedOver.dueAt, '2026-12-05T09:00:00.000Z'); // 3 ngày (ngắn nhất giữa imaging 3d và accessories 7d)
+      assert.equal(handedOver.dueAt, '2026-12-05T09:00:00.000Z');
       assert.equal(handedOver.summary.policyDays, 3);
       assert.equal(handedOver.items[0].status, 'borrowed');
       assert.equal(handedOver.items[1].handoverCondition, 'minor_wear');
       assert.equal(handedOver.items[1].handoverNote, 'Trầy nhẹ phần tay cầm.');
 
       // Gọi bàn giao lại bị chặn 409
-      assert.throws(() => ctx.service.handoverLoan(ctx.staff, 3, {}), { status: 409 });
+      await assert.rejects(() => ctx.service.handoverLoan(ctx.staff, 3, {}), { status: 409 });
     } finally {
       ctx.cleanup();
     }
   });
 
-  it('khi hai phiếu cạnh tranh chiếc cuối cùng, chỉ một phiếu được duyệt', () => {
+  it('khi hai phiếu cạnh tranh chiếc cuối cùng, chỉ một phiếu được duyệt', async () => {
     const ctx = createTempContext();
     try {
-      // TB-002 trong dữ liệu mẫu chỉ còn 1 chiếc sẵn (GMB-003)
-      const first = ctx.service.requestLoan(ctx.student, { equipmentId: 'TB-002', purpose: 'Phiếu 1 tranh chiếc cuối' });
-      const second = ctx.service.requestLoan(ctx.student, { equipmentId: 'TB-002', purpose: 'Phiếu 2 tranh chiếc cuối' });
+      const first = await ctx.service.requestLoan(ctx.student, { equipmentId: 'TB-002', purpose: 'Phiếu 1 tranh chiếc cuối' });
+      const second = await ctx.service.requestLoan(ctx.student, { equipmentId: 'TB-002', purpose: 'Phiếu 2 tranh chiếc cuối' });
 
-      const approved = ctx.service.changeLoan(ctx.staff, first.id, 'approve');
+      const approved = await ctx.service.changeLoan(ctx.staff, first.id, 'approve');
       assert.equal(approved.status, 'approved');
       assert.equal(approved.items[0].unitCode, 'GMB-003');
       assert.equal(ctx.repository.findEquipment('TB-002').available, 0);
 
-      assert.throws(() => ctx.service.changeLoan(ctx.staff, second.id, 'approve'), { status: 409 });
+      await assert.rejects(() => ctx.service.changeLoan(ctx.staff, second.id, 'approve'), { status: 409 });
       assert.equal(ctx.repository.findLoan(second.id).status, 'pending');
     } finally {
       ctx.cleanup();
@@ -195,11 +294,11 @@ describe('Luồng bàn giao thiết bị & tranh chấp tồn kho', () => {
 });
 
 describe('Luồng gia hạn phiếu mượn (trước hạn, tối đa 1 lần duyệt)', () => {
-  it('chặn xin gia hạn khi đã quá hạn; cho gửi lại sau khi bị từ chối; cộng ngày theo Strategy khi duyệt và chặn lần duyệt thứ 2', () => {
+  it('chặn xin gia hạn khi đã quá hạn; cho gửi lại sau khi bị từ chối; cộng ngày theo Strategy khi duyệt và chặn lần duyệt thứ 2', async () => {
     const ctx = createTempContext();
     try {
       // Phiếu #2 đã quá hạn -> không cho gia hạn
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.requestExtension(ctx.student, 2, { reason: 'Xin thêm ngày' }),
         { status: 409 }
       );
@@ -209,32 +308,32 @@ describe('Luồng gia hạn phiếu mượn (trước hạn, tối đa 1 lần d
       const originalDue = before.dueAt;
 
       // Thủ kho không được gọi xin gia hạn
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.requestExtension(ctx.staff, 1, { reason: 'Test' }),
         { status: 403 }
       );
 
       // Sinh viên gửi yêu cầu gia hạn lần 1
-      const req1Loan = ctx.service.requestExtension(ctx.student, 1, { reason: 'Cần quay thêm cảnh buổi sáng.' });
+      const req1Loan = await ctx.service.requestExtension(ctx.student, 1, { reason: 'Cần quay thêm cảnh buổi sáng.' });
       const ext1 = req1Loan.summary.pendingExtension;
       assert.ok(ext1);
       assert.equal(ext1.extraDays, 3);
       assert.equal(ext1.status, 'pending');
 
       // Không cho gửi trùng khi đang có yêu cầu chờ duyệt
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.requestExtension(ctx.student, 1, { reason: 'Gửi thêm' }),
         { status: 409 }
       );
 
       // Sinh viên không được tự duyệt
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.reviewExtension(ctx.student, 1, ext1.id, { decision: 'approve' }),
         { status: 403 }
       );
 
       // Thủ kho từ chối yêu cầu lần 1
-      const rejectedLoan = ctx.service.reviewExtension(ctx.staff, 1, ext1.id, {
+      const rejectedLoan = await ctx.service.reviewExtension(ctx.staff, 1, ext1.id, {
         decision: 'reject',
         reviewNote: 'Vui lòng bổ sung lịch quay cụ thể.',
       });
@@ -244,13 +343,13 @@ describe('Luồng gia hạn phiếu mượn (trước hạn, tối đa 1 lần d
       assert.equal(rejectedLoan.summary.canRequestExtension, true);
 
       // Bị từ chối nên sinh viên vẫn được gửi lại trước hạn
-      const req2Loan = ctx.service.requestExtension(ctx.student, 1, { reason: 'Đã chốt lịch quay 8h sáng mai tại phòng lab.' });
+      const req2Loan = await ctx.service.requestExtension(ctx.student, 1, { reason: 'Đã chốt lịch quay 8h sáng mai tại phòng lab.' });
       const ext2 = req2Loan.summary.pendingExtension;
       assert.ok(ext2);
       assert.notEqual(ext2.id, ext1.id);
 
       // Thủ kho duyệt yêu cầu lần 2
-      const approvedLoan = ctx.service.reviewExtension(ctx.staff, 1, ext2.id, {
+      const approvedLoan = await ctx.service.reviewExtension(ctx.staff, 1, ext2.id, {
         decision: 'approve',
         reviewNote: 'Đồng ý gia hạn 3 ngày.',
       });
@@ -263,7 +362,7 @@ describe('Luồng gia hạn phiếu mượn (trước hạn, tối đa 1 lần d
       assert.equal(approvedLoan.summary.canRequestExtension, false);
 
       // Đã được duyệt 1 lần -> chặn yêu cầu tiếp theo
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.requestExtension(ctx.student, 1, { reason: 'Xin gia hạn lần nữa' }),
         { status: 409 }
       );
@@ -281,7 +380,7 @@ describe('Luồng gia hạn phiếu mượn (trước hạn, tối đa 1 lần d
 });
 
 describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyển bảo trì cho Nam', () => {
-  it('phiếu mượn 2 chiếc: trả 1 chiếc tốt làm tồn +1; trả chiếc còn lại hỏng làm phiếu hoàn tất và đưa vào danh sách bảo trì', () => {
+  it('phiếu mượn 2 chiếc: trả 1 chiếc tốt làm tồn +1; trả chiếc còn lại hỏng làm phiếu hoàn tất và đưa vào danh sách bảo trì', async () => {
     const ctx = createTempContext();
     try {
       const initialEq = ctx.repository.findEquipment('TB-001');
@@ -295,7 +394,7 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       );
 
       // Bước 1: Trả trước CAM-001 trong tình trạng tốt & đủ phụ kiện
-      const afterFirstReturn = ctx.service.returnLoanItems(ctx.staff, 1, {
+      const afterFirstReturn = await ctx.service.returnLoanItems(ctx.staff, 1, {
         items: [
           {
             loanItemId: loanBefore.items[0].id,
@@ -311,11 +410,11 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       assert.equal(afterFirstReturn.summary.unreturnedUnits, 1);
 
       const eqAfterFirst = ctx.repository.findEquipment('TB-001');
-      assert.equal(eqAfterFirst.available, 3); // Tồn khả dụng tăng đúng +1!
+      assert.equal(eqAfterFirst.available, 3);
       assert.equal(eqAfterFirst.maintenanceCount, 0);
 
       // Trả lại chiếc CAM-001 đã trả -> lỗi xung đột 409
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.returnLoanItems(ctx.staff, 1, {
           items: [{ loanItemId: loanBefore.items[0].id, accessoriesStatus: 'complete', condition: 'good', note: '' }],
         }),
@@ -323,7 +422,7 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       );
 
       // Trả chiếc hỏng nhưng không ghi mô tả -> lỗi 400
-      assert.throws(
+      await assert.rejects(
         () => ctx.service.returnLoanItems(ctx.staff, 1, {
           items: [{ loanItemId: loanBefore.items[1].id, accessoriesStatus: 'complete', condition: 'damaged', note: '   ' }],
         }),
@@ -331,7 +430,7 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       );
 
       // Bước 2: Trả chiếc còn lại CAM-002 trong tình trạng hỏng
-      const afterSecondReturn = ctx.service.returnLoanItems(ctx.staff, 1, {
+      const afterSecondReturn = await ctx.service.returnLoanItems(ctx.staff, 1, {
         items: [
           {
             loanItemId: loanBefore.items[1].id,
@@ -342,18 +441,18 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
         ],
       });
 
-      assert.equal(afterSecondReturn.status, 'returned'); // Phiếu hoàn tất!
+      assert.equal(afterSecondReturn.status, 'returned');
       assert.ok(afterSecondReturn.returnedAt);
       assert.equal(afterSecondReturn.summary.returnedUnits, 2);
       assert.equal(afterSecondReturn.summary.unreturnedUnits, 0);
       assert.equal(afterSecondReturn.summary.damagedUnits, 1);
 
       const eqAfterSecond = ctx.repository.findEquipment('TB-001');
-      assert.equal(eqAfterSecond.available, 3); // Tồn KHÔNG tăng thêm!
-      assert.equal(eqAfterSecond.maintenanceCount, 1); // Tăng 1 chiếc bảo trì!
+      assert.equal(eqAfterSecond.available, 3);
+      assert.equal(eqAfterSecond.maintenanceCount, 1);
 
       // Kiểm tra danh sách bảo trì đầu ra cho Nam
-      const maintenance = ctx.service.listMaintenance(ctx.staff);
+      const maintenance = await ctx.service.listMaintenance(ctx.staff);
       assert.equal(maintenance.length, 1);
       assert.equal(maintenance[0].unitCode, 'CAM-002');
       assert.equal(maintenance[0].loanId, 1);
@@ -362,20 +461,20 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       assert.equal(maintenance[0].description, 'Kẹt màn trập và lỏng ngàm ống kính.');
 
       // Sinh viên không được xem danh sách bảo trì thủ kho
-      assert.throws(() => ctx.service.listMaintenance(ctx.student), { status: 403 });
+      await assert.rejects(() => ctx.service.listMaintenance(ctx.student), { status: 403 });
     } finally {
       ctx.cleanup();
     }
   });
 
-  it('chiếc thiếu phụ kiện (dù không hỏng) vẫn chuyển bảo trì và tự đóng yêu cầu gia hạn đang chờ khi phiếu hoàn tất', () => {
+  it('chiếc thiếu phụ kiện (dù không hỏng) vẫn chuyển bảo trì và tự đóng yêu cầu gia hạn đang chờ khi phiếu hoàn tất', async () => {
     const ctx = createTempContext();
     try {
       const tb2Before = ctx.repository.findEquipment('TB-002');
       const loan4 = ctx.repository.findLoan(4);
       assert.equal(loan4.extensions[0].status, 'pending');
 
-      const completed = ctx.service.returnLoanItems(ctx.staff, 4, {
+      const completed = await ctx.service.returnLoanItems(ctx.staff, 4, {
         items: [
           {
             unitCode: 'GMB-002',
@@ -391,7 +490,7 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
       assert.equal(ctx.repository.findEquipment('TB-002').available, tb2Before.available);
       assert.equal(ctx.repository.findEquipment('TB-002').maintenanceCount, 1);
 
-      const maintenance = ctx.service.listMaintenance(ctx.staff);
+      const maintenance = await ctx.service.listMaintenance(ctx.staff);
       assert.equal(maintenance[0].unitCode, 'GMB-002');
       assert.equal(maintenance[0].issueType, 'missing_accessories');
     } finally {
@@ -401,27 +500,25 @@ describe('Tiêu chí nghiệm thu — Nhận trả từng thiết bị & chuyể
 });
 
 describe('Theo dõi quá hạn với phiếu trả một phần & kiểm tra quá hạn idempotent', () => {
-  it('phiếu đã trả một phần nhưng còn chiếc chưa trả quá hạn vẫn báo quá hạn và chỉ gửi thông báo 1 lần', () => {
+  it('phiếu đã trả một phần nhưng còn chiếc chưa trả quá hạn vẫn báo quá hạn và chỉ gửi thông báo 1 lần', async () => {
     const ctx = createTempContext();
     try {
       const loan1 = ctx.repository.findLoan(1);
-      ctx.service.returnLoanItems(ctx.staff, 1, {
+      await ctx.service.returnLoanItems(ctx.staff, 1, {
         items: [{ loanItemId: loan1.items[0].id, accessoriesStatus: 'complete', condition: 'good', note: '' }],
       });
 
-      // Dịch đồng hồ sang quá hạn của phiếu #1 (và phiếu #2 vẫn đang quá hạn)
       ctx.setNow(new Date(Date.parse(loan1.dueAt) + 3_600_000));
 
-      const dashboardStudent = ctx.service.dashboard(ctx.student);
+      const dashboardStudent = await ctx.service.dashboard(ctx.student);
       const updatedLoan1 = dashboardStudent.loans.find((item) => item.id === 1);
       assert.equal(updatedLoan1.summary.isOverdue, true);
       assert.equal(updatedLoan1.summary.unreturnedUnits, 1);
 
-      const firstRun = ctx.service.checkOverdue(ctx.staff);
-      assert.equal(firstRun.count, 2); // Phiếu #1 và #2
+      const firstRun = await ctx.service.checkOverdue(ctx.staff);
+      assert.equal(firstRun.count, 2);
 
-      // Chạy lần 2 liên tiếp -> không tạo thêm thông báo trùng
-      const secondRun = ctx.service.checkOverdue(ctx.staff);
+      const secondRun = await ctx.service.checkOverdue(ctx.staff);
       assert.equal(secondRun.count, 0);
     } finally {
       ctx.cleanup();
@@ -447,7 +544,6 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
     };
 
     try {
-      // 1. Tạo phiếu nhiều thiết bị & đa nhóm (1 TB-001 imaging + 1 TB-004 storage)
       const created = await request('/api/loans', {
         method: 'POST',
         role: 'student',
@@ -464,7 +560,6 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
       assert.equal(created.body.lines.length, 2);
       assert.equal(created.body.summary.policyDays, 3);
 
-      // 2. Thủ kho duyệt phiếu
       const approved = await request(`/api/loans/${loanId}/actions`, {
         method: 'POST',
         role: 'staff',
@@ -473,7 +568,6 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
       assert.equal(approved.status, 200);
       assert.equal(approved.body.items.length, 2);
 
-      // 3. Thủ kho xác nhận bàn giao từng chiếc
       const handed = await request(`/api/loans/${loanId}/handover`, {
         method: 'POST',
         role: 'staff',
@@ -488,9 +582,8 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
       });
       assert.equal(handed.status, 200);
       assert.equal(handed.body.status, 'borrowed');
-      assert.equal(handed.body.dueAt, '2026-12-04T08:00:00.000Z'); // 3 ngày!
+      assert.equal(handed.body.dueAt, '2026-12-04T08:00:00.000Z');
 
-      // 4. Sinh viên gửi gia hạn & thủ kho duyệt (+3 ngày -> 2026-12-07)
       const extReq = await request(`/api/loans/${loanId}/extensions`, {
         method: 'POST',
         role: 'student',
@@ -507,7 +600,6 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
       assert.equal(extApproved.status, 200);
       assert.equal(extApproved.body.dueAt, '2026-12-07T08:00:00.000Z');
 
-      // 5. Nhận trả từng chiếc: chiếc 1 tốt, chiếc 2 hỏng
       const ret1 = await request(`/api/loans/${loanId}/returns`, {
         method: 'POST',
         role: 'staff',
@@ -533,7 +625,6 @@ describe('Kiểm thử tích hợp HTTP API toàn luồng', () => {
       assert.equal(ret2.status, 200);
       assert.equal(ret2.body.status, 'returned');
 
-      // 6. Kiểm tra API GET /api/maintenance
       const forbiddenMaint = await request('/api/maintenance', { role: 'student' });
       assert.equal(forbiddenMaint.status, 403);
 

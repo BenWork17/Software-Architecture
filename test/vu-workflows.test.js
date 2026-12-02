@@ -43,8 +43,8 @@ function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
     repository,
     events,
     service,
-    student: service.getDemoUser('student'),
-    staff: service.getDemoUser('staff'),
+    student: repository.getDemoUser('student'),
+    staff: repository.getDemoUser('staff'),
     setNow(isoOrDate) {
       now = new Date(isoOrDate);
     },
@@ -91,7 +91,7 @@ function parseCsvRows(csvText) {
 }
 
 describe('EDA + Observer — Mở rộng thông báo đầy đủ sự kiện nghiệp vụ', () => {
-  it('phát sự kiện tới nhiều observer độc lập và ghi thông báo kèm loanId cho các thao tác duyệt, từ chối, bàn giao, gia hạn, trả', () => {
+  it('phát sự kiện tới nhiều observer độc lập và ghi thông báo kèm loanId cho các thao tác duyệt, từ chối, bàn giao, gia hạn, trả', async () => {
     const ctx = createTempContext('2026-12-02T09:00:00.000Z');
     try {
       const observedTypes = [];
@@ -100,22 +100,22 @@ describe('EDA + Observer — Mở rộng thông báo đầy đủ sự kiện ng
       const unsubscribeRejected = ctx.events.on('rejected', (event) => rejectedEvents.push(event));
 
       // Từ chối phiếu #5 kèm lý do
-      ctx.service.changeLoan(ctx.staff, 5, 'reject', { note: 'Thiết bị đang ưu tiên sự kiện khoa.' });
+      await ctx.service.changeLoan(ctx.staff, 5, 'reject', { note: 'Thiết bị đang ưu tiên sự kiện khoa.' });
       assert.equal(rejectedEvents.length, 1);
 
       // Tạo phiếu mới, duyệt -> bàn giao -> gia hạn -> trả hoàn tất
-      const created = ctx.service.requestLoan(ctx.student, {
+      const created = await ctx.service.requestLoan(ctx.student, {
         equipmentId: 'TB-004',
         purpose: 'Sao lưu dữ liệu thực hành.',
       });
-      ctx.service.changeLoan(ctx.staff, created.id, 'approve');
-      const handed = ctx.service.handoverLoan(ctx.staff, created.id, {});
-      const extReq = ctx.service.requestExtension(ctx.student, created.id, { reason: 'Cần thêm thời gian nộp bài.' });
-      ctx.service.reviewExtension(ctx.staff, created.id, extReq.summary.pendingExtension.id, {
+      await ctx.service.changeLoan(ctx.staff, created.id, 'approve');
+      const handed = await ctx.service.handoverLoan(ctx.staff, created.id, {});
+      const extReq = await ctx.service.requestExtension(ctx.student, created.id, { reason: 'Cần thêm thời gian nộp bài.' });
+      await ctx.service.reviewExtension(ctx.staff, created.id, extReq.summary.pendingExtension.id, {
         decision: 'approve',
         reviewNote: 'Đồng ý.',
       });
-      ctx.service.returnLoanItems(ctx.staff, created.id, {
+      await ctx.service.returnLoanItems(ctx.staff, created.id, {
         items: [{ loanItemId: handed.items[0].id, accessoriesStatus: 'complete', condition: 'good', note: '' }],
       });
 
@@ -149,36 +149,36 @@ describe('EDA + Observer — Mở rộng thông báo đầy đủ sự kiện ng
 });
 
 describe('Tự động nhắc hạn (trước 24 giờ & quá hạn) — Tiêu chí nghiệm thu chống trùng', () => {
-  it('nhắc trước hạn 24h và quá hạn đúng 1 lần cho cùng phiếu và cùng hạn trả; khi gia hạn sang hạn mới sẽ nhắc tiếp cho hạn mới', () => {
+  it('nhắc trước hạn 24h và quá hạn đúng 1 lần cho cùng phiếu và cùng hạn trả; khi gia hạn sang hạn mới sẽ nhắc tiếp cho hạn mới', async () => {
     const ctx = createTempContext('2026-12-01T08:00:00.000Z');
     try {
       // Tạo phiếu mới, duyệt và bàn giao ngày 2026-12-01 08:00 -> hạn trả 2026-12-04 08:00 (3 ngày)
-      const created = ctx.service.requestLoan(ctx.student, {
+      const created = await ctx.service.requestLoan(ctx.student, {
         equipmentId: 'TB-001',
         purpose: 'Quay bài thực hành cuối kỳ.',
       });
-      ctx.service.changeLoan(ctx.staff, created.id, 'approve');
-      const handed = ctx.service.handoverLoan(ctx.staff, created.id, {});
+      await ctx.service.changeLoan(ctx.staff, created.id, 'approve');
+      const handed = await ctx.service.handoverLoan(ctx.staff, created.id, {});
       const firstDueAt = handed.dueAt; // 2026-12-04T08:00:00.000Z
       assert.equal(firstDueAt, '2026-12-04T08:00:00.000Z');
 
       // Trước hạn > 24h (còn 36h) -> chưa nhắc due_soon cho phiếu mới
       ctx.setNow('2026-12-02T20:00:00.000Z');
-      const beforeWindow = ctx.service.reminders.checkDueSoon();
+      const beforeWindow = await ctx.service.reminders.checkDueSoon();
       assert.equal(beforeWindow.loanIds.includes(created.id), false);
 
       // Còn 12h trước hạn đầu tiên -> gửi đúng 1 thông báo due_soon
       ctx.setNow('2026-12-03T20:00:00.000Z');
-      const dueSoonRun1 = ctx.service.reminders.checkDueSoon();
+      const dueSoonRun1 = await ctx.service.reminders.checkDueSoon();
       assert.equal(dueSoonRun1.loanIds.includes(created.id), true);
 
       // Chạy lặp lại lần 2 liên tiếp -> không tạo thêm thông báo trùng cho cùng hạn
-      const dueSoonRun2 = ctx.service.reminders.checkDueSoon();
+      const dueSoonRun2 = await ctx.service.reminders.checkDueSoon();
       assert.equal(dueSoonRun2.loanIds.includes(created.id), false);
 
       // Sinh viên xin gia hạn (+3 ngày -> hạn mới 2026-12-07T08:00:00.000Z) và thủ kho duyệt
-      const extReq = ctx.service.requestExtension(ctx.student, created.id, { reason: 'Cần quay bổ sung.' });
-      const extended = ctx.service.reviewExtension(ctx.staff, created.id, extReq.summary.pendingExtension.id, {
+      const extReq = await ctx.service.requestExtension(ctx.student, created.id, { reason: 'Cần quay bổ sung.' });
+      const extended = await ctx.service.reviewExtension(ctx.staff, created.id, extReq.summary.pendingExtension.id, {
         decision: 'approve',
         reviewNote: 'OK',
       });
@@ -187,18 +187,18 @@ describe('Tự động nhắc hạn (trước 24 giờ & quá hạn) — Tiêu c
 
       // Còn 6h trước hạn MỚI -> gửi nhắc due_soon lần nữa cho hạn trả mới!
       ctx.setNow('2026-12-07T02:00:00.000Z');
-      const dueSoonNewDue1 = ctx.service.reminders.checkDueSoon();
+      const dueSoonNewDue1 = await ctx.service.reminders.checkDueSoon();
       assert.equal(dueSoonNewDue1.loanIds.includes(created.id), true);
 
-      const dueSoonNewDue2 = ctx.service.reminders.checkDueSoon();
+      const dueSoonNewDue2 = await ctx.service.reminders.checkDueSoon();
       assert.equal(dueSoonNewDue2.loanIds.includes(created.id), false);
 
       // Quá hạn trả mới 2 giờ -> chạy kiểm tra quá hạn 2 lần liên tiếp chỉ tạo 1 thông báo
       ctx.setNow('2026-12-07T10:00:00.000Z');
-      const overdueRun1 = ctx.service.checkOverdue(ctx.staff);
+      const overdueRun1 = await ctx.service.checkOverdue(ctx.staff);
       assert.ok(overdueRun1.count >= 1);
 
-      const overdueRun2 = ctx.service.checkOverdue(ctx.staff);
+      const overdueRun2 = await ctx.service.checkOverdue(ctx.staff);
       assert.equal(overdueRun2.count, 0);
 
       // Kiểm tra bảng loan_reminders đã lưu đúng 3 dấu mốc (2 due_soon khác hạn + 1 overdue)
@@ -223,7 +223,7 @@ describe('Tự động nhắc hạn (trước 24 giờ & quá hạn) — Tiêu c
     }
   });
 
-  it('nâng cấp DB cũ có sẵn thông báo overdue không gửi trùng thông báo quá hạn', () => {
+  it('nâng cấp DB cũ có sẵn thông báo overdue không gửi trùng thông báo quá hạn', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kho-thiet-bi-vu-mig-'));
     const dbPath = join(dir, 'legacy-reminders.sqlite');
 
@@ -249,7 +249,7 @@ describe('Tự động nhắc hạn (trước 24 giờ & quá hạn) — Tiêu c
       const service = new LoanService(repository, events, () => new Date('2026-12-02T09:00:00.000Z'));
 
       try {
-        const result = service.checkOverdue(service.getDemoUser('staff'));
+        const result = await service.checkOverdue(await service.getDemoUser('staff'));
         assert.equal(result.count, 0);
         assert.equal(repository.listLoanReminders(1).length, 1);
       } finally {
@@ -262,31 +262,31 @@ describe('Tự động nhắc hạn (trước 24 giờ & quá hạn) — Tiêu c
 });
 
 describe('Hộp thông báo — Số chưa đọc, lọc chưa đọc và đánh dấu từng mục', () => {
-  it('đếm đúng số chưa đọc, lọc unreadOnly, đánh dấu từng thông báo và chặn đọc thông báo người khác', () => {
+  it('đếm đúng số chưa đọc, lọc unreadOnly, đánh dấu từng thông báo và chặn đọc thông báo người khác', async () => {
     const ctx = createTempContext();
     try {
       // Sinh thêm thông báo quá hạn cho demo-student (ngoài thông báo borrowed có sẵn từ seed)
-      ctx.service.checkOverdue(ctx.staff);
-      const all = ctx.service.listNotifications(ctx.student);
+      await ctx.service.checkOverdue(ctx.staff);
+      const all = await ctx.service.listNotifications(ctx.student);
       assert.ok(all.items.length >= 2);
       assert.equal(all.unreadCount, all.items.length);
 
       const firstId = all.items[0].id;
-      const marked = ctx.service.markNotificationRead(ctx.student, firstId);
+      const marked = await ctx.service.markNotificationRead(ctx.student, firstId);
       assert.ok(marked.notification.readAt);
       assert.equal(marked.unreadCount, all.unreadCount - 1);
 
-      const unreadOnly = ctx.service.listNotifications(ctx.student, { unreadOnly: true });
+      const unreadOnly = await ctx.service.listNotifications(ctx.student, { unreadOnly: true });
       assert.equal(unreadOnly.items.length, all.unreadCount - 1);
       assert.equal(unreadOnly.items.some((n) => n.id === firstId), false);
 
       // Thủ kho không thể đánh dấu đọc thông báo của sinh viên
-      assert.throws(() => ctx.service.markNotificationRead(ctx.staff, firstId), { status: 404 });
+      await assert.rejects(() => ctx.service.markNotificationRead(ctx.staff, firstId), { status: 404 });
 
       // Đánh dấu đọc tất cả phần còn lại
-      const readAll = ctx.service.markAllRead(ctx.student);
+      const readAll = await ctx.service.markAllRead(ctx.student);
       assert.equal(readAll.count, all.unreadCount - 1);
-      assert.equal(ctx.service.listNotifications(ctx.student).unreadCount, 0);
+      assert.equal((await ctx.service.listNotifications(ctx.student)).unreadCount, 0);
     } finally {
       ctx.cleanup();
     }
@@ -294,10 +294,10 @@ describe('Hộp thông báo — Số chưa đọc, lọc chưa đọc và đánh
 });
 
 describe('Strategy Dashboard theo vai trò', () => {
-  it('trả dữ liệu riêng cho sinh viên, thủ kho và sẵn sàng cho quản trị viên', () => {
+  it('trả dữ liệu riêng cho sinh viên, thủ kho và sẵn sàng cho quản trị viên', async () => {
     const ctx = createTempContext();
     try {
-      const studentDash = ctx.service.dashboard(ctx.student);
+      const studentDash = await ctx.service.dashboard(ctx.student);
       assert.equal(studentDash.roleDashboard.role, 'student');
       assert.equal(studentDash.roleDashboard.canViewReports, false);
       // Seed: demo-student đang mượn 2 chiếc CAM-001, CAM-002 (phiếu #1) và 1 chiếc AUD-001 quá hạn (phiếu #2)
@@ -306,7 +306,7 @@ describe('Strategy Dashboard theo vai trò', () => {
       assert.equal(studentDash.roleDashboard.borrowedItems.length, 3);
       assert.equal(studentDash.roleDashboard.upcomingDueLoans[0].loanId, 2); // Quá hạn xếp đầu
 
-      const staffDash = ctx.service.dashboard(ctx.staff);
+      const staffDash = await ctx.service.dashboard(ctx.staff);
       assert.equal(staffDash.roleDashboard.role, 'staff');
       assert.equal(staffDash.roleDashboard.canViewReports, true);
       assert.equal(staffDash.roleDashboard.metrics.pendingApprovalCount, 1); // Phiếu #5

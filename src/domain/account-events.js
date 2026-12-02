@@ -32,7 +32,7 @@ export function sessionRevocationObserver(sessionRepository) {
 export function userDirectorySyncObserver(userDirectory) {
   return (event) => {
     if (event.type === AccountEventTypes.CREATED || event.type === AccountEventTypes.ROLE_CHANGED) {
-      userDirectory.upsertUser(event.account);
+      return userDirectory.upsertUser(event.account);
     }
   };
 }
