@@ -16,13 +16,15 @@ Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước k
 
 ## Demo trên giao diện
 
-1. Ở vai trò **Sinh viên**, chọn một thiết bị còn sẵn và gửi yêu cầu mượn.
+1. Ở vai trò **Sinh viên**, mở **Phiếu mượn → Tạo phiếu mượn** hoặc bấm **Yêu cầu mượn** trên một thẻ thiết bị. Thêm các dòng cần mượn, chọn số lượng và gửi phiếu.
 2. Mở mục tài khoản ở góc phải và chọn **Nhân viên**.
-3. Mở **Phiếu mượn**, duyệt phiếu mới, bàn giao và xác nhận nhận trả. Tồn khả dụng giảm khi duyệt và tăng khi nhận trả.
+3. Mở **Phiếu mượn** và tìm theo người mượn hoặc mã thiết bị. Duyệt phiếu, mở **Chi tiết** để xem các mã đã giữ, sau đó bàn giao và xác nhận nhận trả.
 4. Bấm **Kiểm tra quá hạn** để xử lý phiếu quá hạn đã có trong dữ liệu mẫu.
 5. Chuyển về **Sinh viên**, mở **Thông báo** và đánh dấu đã đọc.
 
 Ứng dụng chạy trên localhost và chuyển vai trò bằng tài khoản mẫu. Vai trò do trình duyệt gửi để trình diễn, nên cơ chế này dùng trong môi trường demo.
+
+Chạy `npm.cmd test` để kiểm tra duyệt đồng thời, hoàn tác phiếu khi thiếu tồn, luồng State và nâng cấp dữ liệu SQLite.
 
 ## Cấu trúc
 

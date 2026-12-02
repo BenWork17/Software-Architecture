@@ -9,7 +9,7 @@ Kho Thiết Bị hỗ trợ sinh viên tra cứu thiết bị còn sẵn, gửi 
 | Vai trò | Thao tác |
 | --- | --- |
 | Sinh viên | Xem danh mục, lọc thiết bị, gửi yêu cầu, xem hoặc hủy phiếu đang chờ, đọc thông báo của mình |
-| Nhân viên | Xem mọi phiếu, duyệt hoặc từ chối, xác nhận bàn giao và nhận trả, kiểm tra phiếu quá hạn |
+| Nhân viên | Xem và lọc mọi phiếu, duyệt hoặc từ chối, hủy phiếu đã duyệt chưa bàn giao, xác nhận bàn giao và nhận trả, kiểm tra quá hạn |
 
 Bản đồ án dùng tài khoản mẫu và nút chuyển vai trò để trình diễn. Đăng nhập thật, quản trị danh mục, trả từng phần và gửi email nằm ngoài phạm vi bộ khung.
 
@@ -21,13 +21,16 @@ stateDiagram-v2
     Pending --> Approved: Duyệt và giữ chỗ
     Pending --> Rejected: Từ chối
     Pending --> Cancelled: Người mượn hủy
+    Approved --> Cancelled: Nhân viên hủy và giải phóng mã đã giữ
     Approved --> Borrowed: Bàn giao và tính hạn trả
     Borrowed --> Returned: Nhận trả và giải phóng thiết bị
 ```
 
-- Một phiếu mượn một đơn vị thiết bị. Mỗi thiết bị trong danh mục có thể có nhiều đơn vị.
-- Phiếu chờ duyệt chưa giữ chỗ. Khi duyệt, hệ thống kiểm tra tồn khả dụng và giữ một đơn vị trong cùng giao dịch SQLite. Bàn giao giữ nguyên số đơn vị đã giữ. Nhận trả giải phóng một đơn vị.
-- Hạn trả tính từ thời điểm xác nhận bàn giao, theo chính sách của loại thiết bị. Thiết bị ghi hình và âm thanh hạn 3 ngày. Phụ kiện và thiết bị lưu trữ hạn 7 ngày.
+- Một phiếu có nhiều dòng. Mỗi dòng chọn một loại thiết bị và số lượng nguyên dương. Mỗi thiết bị vật lý có mã duy nhất, ví dụ `TB-001-001`.
+- Phiếu chờ duyệt chưa giữ chỗ. Khi duyệt, hệ thống phân bổ mã thiết bị cho toàn bộ dòng trong cùng giao dịch SQLite. Nếu một dòng thiếu thiết bị, API trả lỗi kèm tên, mã loại, số lượng cần và số lượng còn. Giao dịch hoàn tác toàn bộ phiếu.
+- Bàn giao giữ nguyên các mã đã cấp. Hủy phiếu đã duyệt hoặc xác nhận nhận trả sẽ giải phóng các mã đó. Mã đã cấp vẫn hiển thị trong chi tiết phiếu.
+- Hạn trả tính từ lúc bàn giao. Hạn ghi hình và âm thanh là 3 ngày. Hạn phụ kiện và lưu trữ là 7 ngày. Nếu phiếu có nhiều nhóm, dùng hạn ngắn nhất.
+- Nhân viên phải nhập lý do khi từ chối. Mỗi thao tác thành công lưu người thực hiện, thời điểm, trạng thái trước và sau, cùng ghi chú nếu có.
 - Phiếu đang mượn được đánh dấu quá hạn khi đã qua hạn trả. Nhân viên bấm kiểm tra quá hạn để tạo thông báo một lần cho mỗi phiếu. Giao diện hiển thị thời gian theo múi giờ Việt Nam.
 - Chuyển trạng thái ngoài sơ đồ hoặc duyệt khi hết thiết bị trả lỗi xung đột. Gửi lại thao tác chuyển trạng thái không làm thay đổi tồn kho lần nữa.
 
@@ -50,34 +53,38 @@ flowchart LR
 | --- | --- |
 | State | Mỗi trạng thái phiếu xác định các thao tác được phép và trạng thái đích. Dịch vụ thực hiện kiểm tra tồn và cập nhật theo thao tác hợp lệ. |
 | Strategy | Chính sách hạn trả là hàm có thể thay thế theo nhóm thiết bị. Dịch vụ gọi chính sách tại thời điểm bàn giao. |
-| Observer | Dịch vụ phát sự kiện duyệt, từ chối, bàn giao, trả và quá hạn. Observer ghi thông báo trong cùng giao dịch với thao tác nghiệp vụ. |
+| Observer | Dịch vụ phát sự kiện duyệt, từ chối, bàn giao, trả, hủy phiếu đã duyệt và quá hạn. Observer ghi thông báo trong cùng giao dịch với thao tác nghiệp vụ. |
 
-Mỗi lớp có một trách nhiệm. Controller xác định tài khoản mẫu và ánh xạ HTTP. Dịch vụ xác định quyền, chuyển trạng thái và tính hạn trả. Repository thực hiện truy vấn và giao dịch. Dữ liệu gồm bảng người dùng, thiết bị, phiếu mượn và thông báo.
+Controller xác định tài khoản mẫu và ánh xạ HTTP. Dịch vụ kiểm tra quyền, chuyển trạng thái và tính hạn trả. Repository thực hiện giao dịch trên phiếu, dòng phiếu, thiết bị vật lý, phân bổ, lịch sử và thông báo. Chỉ mục duy nhất trên phân bổ đang hoạt động ngăn cùng một mã thuộc hai phiếu. Dữ liệu từ bộ khung được nâng cấp khi khởi động.
 
 ## 5. API
 
 | Phương thức và đường dẫn | Kết quả |
 | --- | --- |
 | `GET /api/dashboard` | Tài khoản mẫu hiện tại, danh mục, phiếu theo vai trò và thông báo của tài khoản |
-| `POST /api/loans` | Sinh viên gửi yêu cầu với `equipmentId` và `purpose` |
-| `POST /api/loans/:id/actions` | Thực hiện `approve`, `reject`, `handover`, `return` hoặc `cancel` |
+| `POST /api/loans` | Sinh viên gửi `{ items: [{ equipmentId, quantity }], purpose }`. API vẫn nhận `{ equipmentId, purpose }` cho phiếu một thiết bị. |
+| `GET /api/loans/:id` | Chi tiết phiếu gồm `items[].unitCodes`, `actions` theo vai trò hiện tại và `history`. |
+| `POST /api/loans/:id/actions` | Nhận `{ action, note }`. Hỗ trợ `approve`, `reject`, `handover`, `return` và `cancel`. `reject` yêu cầu `note`. |
 | `POST /api/loans/overdue-check` | Nhân viên tạo thông báo cho các phiếu đã quá hạn |
 | `POST /api/notifications/read` | Đánh dấu đã đọc thông báo của tài khoản |
 
 Giao diện gửi `X-Demo-Role` với giá trị `student` hoặc `staff`. API mặc định truy cập vai trò sinh viên.
+
+Luồng bàn giao và nhận trả gọi `LoanService.changeLoan(user, id, action, note)` với `handover` hoặc `return`. Dịch vụ kiểm tra State, lưu lịch sử và phát thông báo trong cùng giao dịch. Mảng `items` cung cấp các mã thiết bị đã phân bổ cho màn hình bàn giao và nhận trả.
 
 ## 6. Giao diện
 
 - Tên ứng dụng là Kho Thiết Bị. Ba mục chính gồm Tổng quan, Phiếu mượn và Thông báo, qua thanh điều hướng nổi và menu thu gọn dưới 800 px.
 - Nền giấy kem `#FFFCED`, chữ nâu `#4B2D15`, nút nâu đất `#522B12`, trạng thái khả dụng xanh rêu `#325825`. Tiêu đề dùng Libre Baskerville và nội dung dùng Manrope.
 - Tổng quan hiển thị số liệu theo vai trò và danh mục thiết bị. Người dùng tìm theo tên hoặc mã, lọc theo nhóm và mở phiếu yêu cầu trên từng thẻ.
-- Phiếu mượn hiển thị trạng thái, mục đích, thời điểm tạo, hạn trả khi đã bàn giao và các hành động phù hợp. Thông báo hiển thị kết quả thao tác và nhắc quá hạn.
+- Sinh viên tạo phiếu nhiều dòng từ danh mục hoặc màn hình Phiếu mượn. Nhân viên lọc theo trạng thái, tìm theo người mượn, mã loại hoặc mã thiết bị vật lý. Chi tiết phiếu hiển thị từng dòng, các mã đã phân bổ, hạn trả và lịch sử xử lý.
 
 ## 7. Tiêu chí trình diễn
 
-1. Sinh viên lọc danh mục, gửi yêu cầu và thấy phiếu đang chờ.
-2. Nhân viên duyệt phiếu, bàn giao rồi nhận trả. Tồn khả dụng giảm khi duyệt và phục hồi khi nhận trả.
+1. Sinh viên tạo phiếu có hai loại thiết bị và thấy đúng số lượng từng dòng trong phiếu đang chờ.
+2. Nhân viên tìm và duyệt phiếu, kiểm tra các mã đã cấp rồi bàn giao và nhận trả. Tồn giảm khi duyệt và phục hồi khi nhận trả. Mỗi bước hiện trong lịch sử.
 3. Sinh viên nhận thông báo sau khi chuyển trạng thái và đánh dấu đã đọc.
-4. Sinh viên bị từ chối nếu gọi thao tác của nhân viên. Nếu hai phiếu cạnh tranh thiết bị cuối cùng, chỉ một phiếu được duyệt.
+4. Sinh viên bị từ chối nếu gọi thao tác của nhân viên. Khi hai lượt duyệt tranh một chiếc cuối, chỉ một phiếu thành công. Phiếu còn lại vẫn chờ và tất cả dòng của phiếu đó đều chưa có mã được giữ.
 5. Nhân viên kiểm tra quá hạn hai lần liên tiếp. Mỗi phiếu quá hạn nhận tối đa một thông báo.
 6. Dữ liệu mượn trả còn nguyên sau khi khởi động lại.
+7. Nhân viên từ chối phiếu với lý do và hủy được phiếu đã duyệt chưa bàn giao. Hủy phiếu đã duyệt khôi phục toàn bộ tồn đã giữ.

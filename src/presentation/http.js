@@ -61,10 +61,14 @@ export function createHttpHandler(service) {
         if (method === 'POST' && pathname === '/api/notifications/read') {
           return json(response, 200, service.markAllRead(user));
         }
+        const detailPath = /^\/api\/loans\/(\d+)$/.exec(pathname);
+        if (method === 'GET' && detailPath) {
+          return json(response, 200, service.getLoan(user, Number(detailPath[1])));
+        }
         const actionPath = /^\/api\/loans\/(\d+)\/actions$/.exec(pathname);
         if (method === 'POST' && actionPath) {
-          const { action } = await readObject(request);
-          return json(response, 200, service.changeLoan(user, Number(actionPath[1]), action));
+          const { action, note } = await readObject(request);
+          return json(response, 200, service.changeLoan(user, Number(actionPath[1]), action, note));
         }
 
         throw new AppError(404, 'Không tìm thấy đường dẫn API.');

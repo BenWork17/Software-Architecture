@@ -76,7 +76,17 @@
     <section id="phieu-muon" class="page-view secondary-view" aria-labelledby="loans-heading" hidden>
       <div class="section-heading">
         <div><h1 id="loans-heading" tabindex="-1">Phiếu mượn</h1><p id="loan-description"></p></div>
+        <button type="button" class="button primary" id="new-loan" hidden><span data-icon="plus"></span> Tạo phiếu mượn</button>
         <button type="button" class="button secondary" id="check-overdue" hidden><span data-icon="clock"></span> Kiểm tra quá hạn</button>
+      </div>
+      <div class="loan-filters">
+        <label class="search">
+          <span data-icon="search"></span>
+          <input type="search" id="loan-search" placeholder="Tìm mã phiếu hoặc mã thiết bị" aria-label="Tìm mã phiếu hoặc mã thiết bị">
+        </label>
+        <label for="loan-status">Trạng thái</label>
+        <select id="loan-status"></select>
+        <span id="loan-count" aria-live="polite"></span>
       </div>
       <div id="loans-list" class="item-list"></div>
     </section>
@@ -105,18 +115,40 @@
     </div>
   </nav>
 
-  <dialog id="loan-dialog" aria-labelledby="dialog-title">
+  <dialog id="loan-dialog" class="loan-dialog" aria-labelledby="dialog-title">
     <form id="loan-form">
       <div class="dialog-heading">
         <h2 id="dialog-title">Gửi yêu cầu mượn</h2>
         <button class="icon-button" type="button" id="close-dialog" aria-label="Đóng"><span data-icon="close"></span></button>
       </div>
-      <p id="dialog-equipment"></p>
+      <fieldset class="loan-fieldset">
+        <legend>Thiết bị cần mượn</legend>
+        <div id="loan-items" class="loan-rows"></div>
+        <button type="button" class="button secondary small" id="add-loan-item"><span data-icon="plus"></span> Thêm thiết bị</button>
+      </fieldset>
       <label for="purpose">Mục đích mượn</label>
       <textarea id="purpose" name="purpose" placeholder="Ví dụ: Quay video bài tập nhóm" required maxlength="240" rows="4"></textarea>
       <p class="form-error" id="form-error" role="alert" hidden></p>
       <button type="submit" class="button primary">Gửi yêu cầu</button>
     </form>
+  </dialog>
+
+  <dialog id="loan-detail" class="loan-dialog" aria-labelledby="loan-detail-title">
+    <div class="dialog-heading">
+      <h2 id="loan-detail-title" tabindex="-1">Chi tiết phiếu mượn</h2>
+      <button class="icon-button" type="button" id="close-loan-detail" aria-label="Đóng"><span data-icon="close"></span></button>
+    </div>
+    <div id="loan-detail-body"></div>
+    <div id="loan-detail-actions" class="detail-actions"></div>
+    <form id="loan-action-form" class="loan-action-form" hidden>
+      <label for="loan-action-note" id="loan-action-label">Ghi chú</label>
+      <textarea id="loan-action-note" rows="3" maxlength="240"></textarea>
+      <div class="detail-actions">
+        <button type="button" class="button secondary" id="back-loan-action">Quay lại</button>
+        <button type="submit" class="button primary" id="confirm-loan-action">Xác nhận</button>
+      </div>
+    </form>
+    <p class="form-error" id="loan-detail-error" role="alert" hidden></p>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
