@@ -13,6 +13,10 @@ const icons = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-7h6v7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>',
+  calendarPlus: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4"/>',
+  packageCheck: '<path d="m16 16 2 2 4-4"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15M3.29 7 12 12l8.71-5M12 22V12"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
 };
 
 const views = {
@@ -29,24 +33,52 @@ const categories = {
   storage: 'Lưu trữ',
 };
 
+const categoryDays = {
+  imaging: 3,
+  audio: 3,
+  accessories: 7,
+  storage: 7,
+};
+
 const statusLabels = {
   pending: 'Chờ duyệt',
-  approved: 'Chờ nhận',
+  approved: 'Chờ bàn giao',
   rejected: 'Đã từ chối',
   borrowed: 'Đang mượn',
   returned: 'Đã trả',
   cancelled: 'Đã hủy',
 };
 
+const unitStatusLabels = {
+  reserved: 'Giữ chỗ',
+  borrowed: 'Đang mượn',
+  returned_good: 'Trả tốt',
+  returned_maintenance: 'Bảo trì',
+};
+
+const issueTypeLabels = {
+  damaged: 'Hỏng thiết bị',
+  missing_accessories: 'Thiếu phụ kiện',
+  both: 'Hỏng & thiếu phụ kiện',
+};
+
+const loanFilterDefinitions = [
+  ['all', 'Tất cả'],
+  ['pending', 'Chờ duyệt'],
+  ['approved', 'Chờ bàn giao'],
+  ['borrowed', 'Đang mượn'],
+  ['overdue', 'Quá hạn'],
+  ['extension', 'Chờ gia hạn'],
+  ['returned', 'Đã trả'],
+];
+
 const actionLabels = {
-  approve: ['Duyệt', 'Đã duyệt phiếu mượn.'],
+  approve: ['Duyệt', 'Đã duyệt và giữ chỗ thiết bị.'],
   reject: ['Từ chối', 'Đã từ chối phiếu mượn.'],
-  handover: ['Bàn giao', 'Đã xác nhận bàn giao.'],
-  return: ['Nhận trả', 'Đã xác nhận trả thiết bị.'],
   cancel: ['Hủy phiếu', 'Đã hủy phiếu mượn.'],
 };
 
-const roleLabels = { student: 'Sinh viên', staff: 'Nhân viên' };
+const roleLabels = { student: 'Sinh viên', staff: 'Thủ kho' };
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
 const byId = (id) => document.getElementById(id);
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -55,25 +87,49 @@ const escapeHTML = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 const normalize = (text) => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/đ/g, 'd').trim();
 const empty = (message) => `<p class="empty">${escapeHTML(message)}</p>`;
-const overdue = (loan) => loan.status === 'borrowed' && Date.parse(loan.dueAt) < Date.now();
 const dateLabel = (date) => dateTime.format(new Date(date));
+const isOverdueLoan = (loan) => Boolean(loan.summary?.isOverdue);
 
 const rolePicker = document.querySelector('.role-picker');
 const navigation = document.querySelector('.floating-nav');
-const dialog = byId('loan-dialog');
-const form = byId('loan-form');
+const loanDialog = byId('loan-dialog');
+const loanForm = byId('loan-form');
+const handoverDialog = byId('handover-dialog');
+const handoverForm = byId('handover-form');
+const returnDialog = byId('return-dialog');
+const returnForm = byId('return-form');
+const extensionDialog = byId('extension-dialog');
+const extensionForm = byId('extension-form');
+const extensionReviewDialog = byId('extension-review-dialog');
+
+const allDialogs = [loanDialog, handoverDialog, returnDialog, extensionDialog, extensionReviewDialog];
+
 let currentRole = localStorage.getItem('equipment-demo-role') === 'staff' ? 'staff' : 'student';
 let dashboard;
 let category = 'all';
-let selectedEquipment;
+let loanFilter = 'all';
+let draftLines = [];
+let activeHandoverLoan = null;
+let activeReturnLoan = null;
+let activeExtensionLoan = null;
+let activeReviewLoan = null;
 let busy = false;
 let toastTimer;
 
-for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon);
+for (const element of document.querySelectorAll('[data-icon]')) {
+  element.innerHTML = icon(element.dataset.icon);
+}
 
 byId('categories').innerHTML = Object.entries(categories).map(([key, label]) =>
   `<button type="button" class="filter" data-category="${key}" aria-pressed="${key === 'all'}">${label}</button>`
 ).join('');
+
+function formatLoanTitle(loan) {
+  if (!loan.lines?.length) return loan.equipmentName;
+  return loan.lines
+    .map((line) => (line.quantity > 1 ? `${line.equipmentName} ×${line.quantity}` : line.equipmentName))
+    .join(' + ');
+}
 
 function pageFromHash() {
   const key = location.hash.slice(1);
@@ -130,12 +186,16 @@ function renderEquipment() {
 
   byId('equipment-list').innerHTML = filtered.map((item) => {
     const available = item.available > 0;
+    const maintenanceTag = item.maintenanceCount > 0
+      ? `<div class="maintenance-tag">${item.maintenanceCount} chiếc đang bảo trì</div>`
+      : '';
     return `<article class="equipment-card">
       <div class="equipment-photo ${escapeHTML(item.photo)}" aria-hidden="true"></div>
       <span class="badge ${available ? 'good' : 'attention'}"><span class="badge-dot"></span>${available ? 'Còn thiết bị' : 'Đang hết'}</span>
       <div class="equipment-info">
-        <div class="metadata"><span>${categories[item.category]} · ${escapeHTML(item.id)}</span><span>${item.available}/${item.quantity} sẵn</span></div>
+        <div class="metadata"><span>${categories[item.category]} · ${categoryDays[item.category]} ngày</span><span>${item.available}/${item.quantity} sẵn</span></div>
         <h3>${escapeHTML(item.name)}</h3>
+        ${maintenanceTag}
         <p>${escapeHTML(item.description)}</p>
         ${staff ? '' : `<button type="button" class="button secondary small" data-request="${escapeHTML(item.id)}" ${available && !busy ? '' : 'disabled'}>${icon('plus')} Yêu cầu mượn</button>`}
       </div>
@@ -144,45 +204,214 @@ function renderEquipment() {
 }
 
 function renderMetrics() {
+  const staff = currentRole === 'staff';
   const available = dashboard.equipment.reduce((total, item) => total + item.available, 0);
-  const pending = dashboard.loans.filter((loan) => loan.status === 'pending').length;
-  const late = dashboard.loans.filter(overdue).length;
+  const pendingOrHandover = dashboard.loans.filter((loan) =>
+    loan.status === 'pending' || loan.status === 'approved' || Boolean(loan.summary?.pendingExtension)
+  ).length;
+  const late = dashboard.loans.filter(isOverdueLoan).length;
+  const maintenanceCount = (dashboard.maintenance ?? []).filter((record) => record.status !== 'resolved').length;
 
-  byId('metrics').innerHTML = [
-    ['box', available, 'Thiết bị sẵn sàng'],
-    ['clipboard', pending, 'Phiếu chờ duyệt'],
-    ['clock', late, 'Phiếu quá hạn'],
-  ].map(([name, count, label]) =>
+  const cards = staff
+    ? [
+        ['box', available, 'Thiết bị sẵn sàng'],
+        ['clipboard', pendingOrHandover, 'Cần duyệt / bàn giao'],
+        ['clock', late, 'Phiếu quá hạn'],
+        ['wrench', maintenanceCount, 'Chờ bảo trì'],
+      ]
+    : [
+        ['box', available, 'Thiết bị sẵn sàng'],
+        ['clipboard', dashboard.loans.filter((loan) => ['pending', 'approved', 'borrowed'].includes(loan.status)).length, 'Phiếu đang theo dõi'],
+        ['clock', late, 'Phiếu quá hạn'],
+      ];
+
+  const metricsEl = byId('metrics');
+  metricsEl.classList.toggle('four-col', staff);
+  metricsEl.innerHTML = cards.map(([name, count, label]) =>
     `<article class="metric"><span class="metric-icon" data-icon>${icon(name)}</span><div><strong>${count}</strong><small>${label}</small></div></article>`
   ).join('');
+}
+
+function matchesLoanFilter(loan, filterKey) {
+  if (filterKey === 'all') return true;
+  if (filterKey === 'overdue') return isOverdueLoan(loan);
+  if (filterKey === 'extension') return Boolean(loan.summary?.pendingExtension);
+  return loan.status === filterKey;
+}
+
+function renderLoanFilters() {
+  byId('loan-filters').innerHTML = loanFilterDefinitions.map(([key, label]) => {
+    const count = dashboard.loans.filter((loan) => matchesLoanFilter(loan, key)).length;
+    const countText = key === 'all' || count > 0 ? ` (${count})` : '';
+    return `<button type="button" class="filter" data-loan-filter="${key}" aria-pressed="${loanFilter === key}">${label}${countText}</button>`;
+  }).join('');
+}
+
+function renderExtensionBox(loan, staff) {
+  const ext = loan.summary?.latestExtension;
+  if (!ext) return '';
+
+  if (ext.status === 'pending') {
+    return `<div class="extension-box pending">
+      <div class="extension-box-head">
+        <span>Yêu cầu gia hạn +${ext.extraDays} ngày · Đang chờ duyệt</span>
+        <span>Hạn đề xuất: ${dateLabel(ext.proposedDueAt)}</span>
+      </div>
+      <p><strong>Lý do:</strong> ${escapeHTML(ext.reason)}</p>
+      ${staff ? '' : '<p>Thủ kho sẽ xem xét và thông báo kết quả.</p>'}
+    </div>`;
+  }
+
+  if (ext.status === 'approved') {
+    return `<div class="extension-box approved">
+      <div class="extension-box-head">
+        <span>Đã duyệt gia hạn +${ext.extraDays} ngày</span>
+        <span>${ext.reviewedAt ? dateLabel(ext.reviewedAt) : ''}</span>
+      </div>
+      <p><strong>Lý do:</strong> ${escapeHTML(ext.reason)}${ext.reviewNote ? ` · <strong>Ghi chú thủ kho:</strong> ${escapeHTML(ext.reviewNote)}` : ''}</p>
+    </div>`;
+  }
+
+  return `<div class="extension-box rejected">
+    <div class="extension-box-head">
+      <span>Yêu cầu gia hạn bị từ chối</span>
+      <span>${ext.reviewedAt ? dateLabel(ext.reviewedAt) : ''}</span>
+    </div>
+    <p><strong>Lý do gửi:</strong> ${escapeHTML(ext.reason)}${ext.reviewNote ? ` · <strong>Phản hồi:</strong> ${escapeHTML(ext.reviewNote)}` : ''}</p>
+  </div>`;
 }
 
 function renderLoans() {
   const staff = currentRole === 'staff';
   byId('loan-description').textContent = staff
-    ? 'Duyệt yêu cầu, xác nhận bàn giao và nhận trả thiết bị.'
-    : 'Theo dõi yêu cầu và hạn trả thiết bị của bạn.';
+    ? 'Duyệt phiếu, kiểm tra bàn giao theo mã thiết bị, xử lý gia hạn và nhận trả từng chiếc.'
+    : 'Theo dõi hạn trả, tình trạng từng thiết bị và kết quả gia hạn của bạn.';
   byId('check-overdue').hidden = !staff;
 
-  byId('loans-list').innerHTML = dashboard.loans.map((loan) => {
-    const late = overdue(loan);
-    const tone = late || loan.status === 'rejected' ? 'attention' : ['approved', 'returned'].includes(loan.status) ? 'good' : '';
-    const actions = staff
-      ? ({ pending: ['approve', 'reject'], approved: ['handover'], borrowed: ['return'] })[loan.status] ?? []
-      : loan.status === 'pending' ? ['cancel'] : [];
+  renderLoanFilters();
+  const filteredLoans = dashboard.loans.filter((loan) => matchesLoanFilter(loan, loanFilter));
 
-    return `<article class="list-item">
-      <span class="item-icon" data-icon>${icon('clipboard')}</span>
+  byId('loans-list').innerHTML = filteredLoans.map((loan) => {
+    const summary = loan.summary ?? {};
+    const late = isOverdueLoan(loan);
+    const tone = late || loan.status === 'rejected'
+      ? 'attention'
+      : ['approved', 'returned'].includes(loan.status) ? 'good' : '';
+
+    const badges = [
+      `<span class="badge ${tone}">${late ? 'Quá hạn' : statusLabels[loan.status]}</span>`,
+    ];
+    if (loan.status === 'borrowed' && summary.returnedUnits > 0) {
+      badges.push(`<span class="badge soft">Đã trả ${summary.returnedUnits}/${summary.totalUnits} chiếc</span>`);
+    }
+    if (summary.pendingExtension) {
+      badges.push('<span class="badge attention">Chờ duyệt gia hạn</span>');
+    } else if (summary.extensionCountApproved > 0) {
+      badges.push('<span class="badge good">Đã gia hạn</span>');
+    } else if (summary.latestExtension?.status === 'rejected') {
+      badges.push('<span class="badge soft">Từ chối gia hạn</span>');
+    }
+
+    const unitChips = loan.items.length
+      ? `<div class="unit-chips">${loan.items.map((item) => {
+          const chipClass = item.status === 'returned_good'
+            ? 'good'
+            : item.status === 'returned_maintenance'
+              ? 'maintenance'
+              : item.status === 'borrowed' ? 'borrowed' : '';
+          const noteHint = item.returnNote || item.handoverNote;
+          return `<span class="unit-chip ${chipClass}" title="${escapeHTML(noteHint || item.equipmentName)}">
+            <code>${escapeHTML(item.unitCode)}</code>
+            <span>${unitStatusLabels[item.status] ?? item.status}</span>
+          </span>`;
+        }).join('')}</div>`
+      : '';
+
+    const dates = [`<span>Gửi lúc ${dateLabel(loan.createdAt)}</span>`];
+    if (loan.handedOverAt) {
+      dates.push(`<span>Bàn giao ${dateLabel(loan.handedOverAt)}</span>`);
+    }
+    if (loan.dueAt) {
+      const duePrefix = loan.originalDueAt
+        ? `<span class="due-strike">${dateLabel(loan.originalDueAt)}</span> `
+        : '';
+      dates.push(`<span class="${late ? 'late' : ''}">Hạn trả ${duePrefix}${dateLabel(loan.dueAt)}</span>`);
+    } else if (loan.status === 'approved' && summary.policyDays) {
+      dates.push(`<span>Chính sách hạn trả: ${summary.policyDays} ngày (${escapeHTML(summary.policyLabel)})</span>`);
+    }
+    if (loan.returnedAt) {
+      dates.push(`<span>Hoàn tất ${dateLabel(loan.returnedAt)}</span>`);
+    }
+
+    const buttons = [];
+    if (staff) {
+      if (loan.status === 'pending') {
+        buttons.push(`<button type="button" class="button small primary" data-action="approve" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>Duyệt</button>`);
+        buttons.push(`<button type="button" class="button small secondary" data-action="reject" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>Từ chối</button>`);
+      } else if (loan.status === 'approved') {
+        buttons.push(`<button type="button" class="button small primary" data-open-handover="${loan.id}" ${busy ? 'disabled' : ''}>${icon('packageCheck')} Bàn giao</button>`);
+      } else if (loan.status === 'borrowed') {
+        buttons.push(`<button type="button" class="button small primary" data-open-return="${loan.id}" ${busy ? 'disabled' : ''}>${icon('check')} Nhận trả</button>`);
+        if (summary.pendingExtension) {
+          buttons.push(`<button type="button" class="button small secondary" data-open-review="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xử lý gia hạn</button>`);
+        }
+      }
+    } else {
+      if (loan.status === 'pending') {
+        buttons.push(`<button type="button" class="button small secondary" data-action="cancel" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>Hủy phiếu</button>`);
+      }
+      if (summary.canRequestExtension) {
+        buttons.push(`<button type="button" class="button small secondary" data-open-extension="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xin gia hạn</button>`);
+      }
+    }
+
+    return `<article class="list-item ${late ? 'overdue-card' : ''}">
+      <span class="item-icon ${late ? 'attention' : ''}" data-icon>${icon(late ? 'clock' : 'clipboard')}</span>
       <div class="item-content">
-        <div class="item-title"><h2>${escapeHTML(loan.equipmentName)}</h2><span class="badge ${tone}">${late ? 'Quá hạn' : statusLabels[loan.status]}</span></div>
-        <p>${staff ? `${escapeHTML(loan.borrowerName)} · ` : ''}${escapeHTML(loan.purpose)}</p>
-        <p class="dates"><span>Gửi lúc ${dateLabel(loan.createdAt)}</span>${loan.dueAt ? `<span class="${late ? 'late' : ''}">Hạn trả ${dateLabel(loan.dueAt)}</span>` : ''}</p>
+        <div class="item-title">
+          <span class="loan-id-tag">#${loan.id}</span>
+          <h2>${escapeHTML(formatLoanTitle(loan))}</h2>
+          ${badges.join('')}
+        </div>
+        <p>${staff ? `<strong>${escapeHTML(loan.borrowerName)}</strong> · ` : ''}${escapeHTML(loan.purpose)}</p>
+        ${unitChips}
+        <p class="dates">${dates.join('')}</p>
+        ${renderExtensionBox(loan, staff)}
       </div>
-      ${actions.length ? `<div class="list-actions">${actions.map((action) =>
-        `<button type="button" class="button small ${['approve', 'handover', 'return'].includes(action) ? 'primary' : 'secondary'}" data-action="${action}" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>${actionLabels[action][0]}</button>`
-      ).join('')}</div>` : ''}
+      ${buttons.length ? `<div class="list-actions">${buttons.join('')}</div>` : ''}
     </article>`;
-  }).join('') || empty('Chưa có phiếu mượn.');
+  }).join('') || empty('Không có phiếu mượn nào phù hợp bộ lọc.');
+
+  renderMaintenance();
+}
+
+function renderMaintenance() {
+  const section = byId('maintenance-section');
+  const staff = currentRole === 'staff';
+  section.hidden = !staff;
+  if (!staff) return;
+
+  const records = dashboard.maintenance ?? [];
+  const countBadge = byId('maintenance-count-badge');
+  countBadge.hidden = records.length === 0;
+  countBadge.textContent = `${records.length} thiết bị`;
+
+  byId('maintenance-list').innerHTML = records.map((record) => `<article class="list-item">
+    <span class="item-icon attention" data-icon>${icon('wrench')}</span>
+    <div class="item-content">
+      <div class="item-title">
+        <span class="loan-id-tag">${escapeHTML(record.unitCode)}</span>
+        <h2>${escapeHTML(record.equipmentName)}</h2>
+        <span class="badge attention">${escapeHTML(issueTypeLabels[record.issueType] ?? record.issueType)}</span>
+        <span class="badge soft">Chờ bảo trì</span>
+      </div>
+      <p>${escapeHTML(record.description)}</p>
+      <p class="dates">
+        <span>Từ phiếu #${record.loanId} (${escapeHTML(record.borrowerName)})</span>
+        <span>Ghi nhận bởi ${escapeHTML(record.reportedByName)} lúc ${dateLabel(record.reportedAt)}</span>
+      </p>
+    </div>
+  </article>`).join('') || empty('Hiện chưa có thiết bị nào chờ bảo trì.');
 }
 
 function renderNotifications() {
@@ -194,7 +423,7 @@ function renderNotifications() {
 
   byId('notifications-list').innerHTML = dashboard.notifications.map((notice) =>
     `<article class="list-item notification ${notice.readAt ? '' : 'unread'}">
-      <span class="item-icon" data-icon>${icon(notice.type === 'overdue' ? 'clock' : 'bell')}</span>
+      <span class="item-icon ${notice.type === 'overdue' ? 'attention' : ''}" data-icon>${icon(notice.type === 'overdue' ? 'clock' : 'bell')}</span>
       <div class="item-content">
         <div class="item-title"><h2>${escapeHTML(notice.title)}</h2>${notice.readAt ? '' : '<span class="badge good">Chưa đọc</span>'}</div>
         <p>${escapeHTML(notice.message)}</p><p class="dates">${dateLabel(notice.createdAt)}</p>
@@ -226,10 +455,14 @@ async function refresh() {
 }
 
 function syncBusyButtons() {
-  const controls = document.querySelectorAll('[data-role], [data-action], #check-overdue, #read-all, #close-dialog, #loan-form button[type="submit"]');
+  const controls = document.querySelectorAll(
+    '[data-role], [data-action], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-close-dialog], #check-overdue, #read-all, #add-loan-line, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
+  );
   for (const button of controls) button.disabled = busy;
-  for (const button of document.querySelectorAll('[data-request]')) {
-    button.disabled = busy || !dashboard.equipment.find((item) => item.id === button.dataset.request)?.available;
+  if (dashboard) {
+    for (const button of document.querySelectorAll('[data-request]')) {
+      button.disabled = busy || !dashboard.equipment.find((item) => item.id === button.dataset.request)?.available;
+    }
   }
 }
 
@@ -256,13 +489,223 @@ async function updateDashboardAfterChange(message) {
   }
 }
 
+function renderDraftLines() {
+  const availableItems = dashboard.equipment.filter((item) => item.available > 0);
+  byId('loan-lines-builder').innerHTML = draftLines.map((line, index) => {
+    const selected = dashboard.equipment.find((item) => item.id === line.equipmentId) ?? availableItems[0];
+    const maxQty = Math.max(1, selected?.available ?? 1);
+    const options = availableItems.map((item) =>
+      `<option value="${escapeHTML(item.id)}" ${item.id === line.equipmentId ? 'selected' : ''}>${escapeHTML(item.name)} (còn ${item.available} · ${categoryDays[item.category]} ngày)</option>`
+    ).join('');
+    return `<div class="line-row" data-line-index="${index}">
+      <select data-line-equipment aria-label="Chọn thiết bị">${options}</select>
+      <input type="number" data-line-qty min="1" max="${maxQty}" value="${Math.min(line.quantity, maxQty)}" aria-label="Số lượng">
+      <button type="button" class="icon-button small-icon" data-remove-line="${index}" aria-label="Xóa dòng" ${draftLines.length === 1 ? 'disabled' : ''}>${icon('trash')}</button>
+    </div>`;
+  }).join('');
+
+  const daysList = draftLines
+    .map((line) => dashboard.equipment.find((item) => item.id === line.equipmentId))
+    .filter(Boolean)
+    .map((item) => categoryDays[item.category]);
+  const shortestDays = daysList.length ? Math.min(...daysList) : 0;
+  byId('loan-policy-preview').textContent = shortestDays
+    ? `Hạn trả dự kiến khi bàn giao: ${shortestDays} ngày`
+    : '';
+}
+
 function openLoanDialog(item) {
-  selectedEquipment = item;
-  form.reset();
+  loanForm.reset();
   byId('form-error').hidden = true;
-  byId('dialog-equipment').textContent = `${item.id} · ${item.name}`;
-  dialog.showModal();
+  draftLines = [{ equipmentId: item.id, quantity: 1 }];
+  renderDraftLines();
+  loanDialog.showModal();
   byId('purpose').focus();
+}
+
+function openHandoverDialog(loan) {
+  activeHandoverLoan = loan;
+  byId('handover-error').hidden = true;
+  byId('handover-meta').innerHTML = `Phiếu <strong>#${loan.id}</strong> · Người mượn: <strong>${escapeHTML(loan.borrowerName)}</strong> · ${escapeHTML(loan.purpose)}`;
+  const policyDays = loan.summary?.policyDays ?? 3;
+  const distinctCategories = [...new Set(loan.items.map((item) => `${categories[item.category]} (${categoryDays[item.category]} ngày)`))];
+  byId('handover-policy').innerHTML = `<strong>Chính sách hạn trả (Strategy):</strong> Áp dụng <strong>${policyDays} ngày</strong> kể từ lúc bàn giao` +
+    (distinctCategories.length > 1
+      ? ` — lấy hạn ngắn nhất giữa các nhóm: ${escapeHTML(distinctCategories.join(', '))}.`
+      : ` (${escapeHTML(distinctCategories[0] ?? '')}).`);
+
+  const reserved = loan.items.filter((item) => item.status === 'reserved');
+  byId('handover-items').innerHTML = reserved.map((item) => `<div class="inspection-card" data-handover-item="${item.id}">
+    <div class="inspection-header">
+      <strong><code>${escapeHTML(item.unitCode)}</code> · ${escapeHTML(item.equipmentName)}</strong>
+      <span class="badge soft">${categories[item.category]} · ${categoryDays[item.category]} ngày</span>
+    </div>
+    <div class="inspection-fields">
+      <div class="full-span">
+        <label class="checkbox-inline">
+          <input type="checkbox" data-field="accessoriesOk" checked>
+          <span>Đã kiểm tra đủ phụ kiện đi kèm</span>
+        </label>
+      </div>
+      <div>
+        <label>Tình trạng trước khi giao
+          <select data-field="condition">
+            <option value="good">Tốt · Nguyên vẹn</option>
+            <option value="minor_wear">Trầy xước nhẹ · Vẫn dùng tốt</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <label>Ghi chú bàn giao
+          <input type="text" data-field="note" maxlength="240" placeholder="Ví dụ: Đủ pin, sạc, túi đựng">
+        </label>
+      </div>
+    </div>
+  </div>`).join('');
+
+  handoverDialog.showModal();
+}
+
+function updateReturnDialogVisuals() {
+  if (!activeReturnLoan) return;
+  const unreturned = activeReturnLoan.items.filter((item) => item.status === 'borrowed');
+  const cards = returnDialog.querySelectorAll('[data-return-item]');
+  let selectedCount = 0;
+  let goodCount = 0;
+  let maintenanceCount = 0;
+
+  for (const card of cards) {
+    const checked = card.querySelector('[data-field="selected"]').checked;
+    card.classList.toggle('unchecked', !checked);
+    const fields = card.querySelector('.inspection-fields');
+    fields.hidden = !checked;
+    const noteInput = card.querySelector('[data-field="note"]');
+
+    if (!checked) {
+      noteInput.required = false;
+      continue;
+    }
+    selectedCount += 1;
+
+    const accessoriesStatus = card.querySelector('[data-field="accessoriesStatus"]').value;
+    const condition = card.querySelector('[data-field="condition"]').value;
+    const needsMaintenance = condition === 'damaged' || accessoriesStatus === 'missing';
+    const destPill = card.querySelector('[data-destination-pill]');
+
+    if (needsMaintenance) {
+      maintenanceCount += 1;
+      destPill.className = 'badge attention';
+      destPill.textContent = '→ Chuyển bảo trì (không cộng tồn)';
+      noteInput.required = true;
+      noteInput.placeholder = 'Bắt buộc ghi rõ lỗi hỏng hoặc phụ kiện bị thiếu';
+    } else {
+      goodCount += 1;
+      destPill.className = 'badge good';
+      destPill.textContent = '→ Về kho sẵn sàng (+1 tồn)';
+      noteInput.required = false;
+      noteInput.placeholder = 'Ghi chú tùy chọn khi nhận trả';
+    }
+  }
+
+  const remainingAfter = unreturned.length - selectedCount;
+  const bar = byId('return-summary-bar');
+  if (selectedCount === 0) {
+    bar.innerHTML = '<strong>Chưa chọn thiết bị nào.</strong> Hãy tích chọn ít nhất 1 mã thiết bị đang nhận trả.';
+  } else if (remainingAfter === 0) {
+    bar.innerHTML = `<strong>Hoàn tất phiếu:</strong> Nhận trả ${selectedCount}/${unreturned.length} chiếc cuối cùng (${goodCount} về kho, ${maintenanceCount} chuyển bảo trì). Phiếu sẽ chuyển sang <strong>Đã trả</strong>.`;
+  } else {
+    bar.innerHTML = `<strong>Nhận trả một phần:</strong> Xử lý ${selectedCount}/${unreturned.length} chiếc (${goodCount} về kho, ${maintenanceCount} chuyển bảo trì). Còn ${remainingAfter} chiếc chưa trả nên phiếu giữ trạng thái <strong>Đang mượn</strong>.`;
+  }
+}
+
+function openReturnDialog(loan) {
+  activeReturnLoan = loan;
+  byId('return-error').hidden = true;
+  const unreturned = loan.items.filter((item) => item.status === 'borrowed');
+  const returned = loan.items.filter((item) => item.status !== 'borrowed');
+
+  byId('return-meta').innerHTML = `Phiếu <strong>#${loan.id}</strong> · Người mượn: <strong>${escapeHTML(loan.borrowerName)}</strong> · Còn <strong>${unreturned.length}/${loan.items.length}</strong> chiếc chưa trả.`;
+
+  byId('return-items').innerHTML = unreturned.map((item) => `<div class="inspection-card" data-return-item="${item.id}">
+    <div class="inspection-header">
+      <label class="inspection-toggle">
+        <input type="checkbox" data-field="selected" checked>
+        <code>${escapeHTML(item.unitCode)}</code>
+        <span>${escapeHTML(item.equipmentName)}</span>
+      </label>
+      <span class="badge good" data-destination-pill>→ Về kho sẵn sàng (+1 tồn)</span>
+    </div>
+    ${item.handoverNote ? `<p class="inspection-sub">Ghi chú lúc bàn giao: ${escapeHTML(item.handoverNote)}</p>` : ''}
+    <div class="inspection-fields">
+      <div>
+        <label>Phụ kiện khi trả
+          <select data-field="accessoriesStatus">
+            <option value="complete">Đủ phụ kiện</option>
+            <option value="missing">Thiếu phụ kiện</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <label>Tình trạng thiết bị
+          <select data-field="condition">
+            <option value="good">Hoạt động tốt</option>
+            <option value="damaged">Hỏng / Lỗi</option>
+          </select>
+        </label>
+      </div>
+      <div class="full-span">
+        <label>Ghi chú tình trạng / phụ kiện thiếu
+          <input type="text" data-field="note" maxlength="240" placeholder="Ghi chú tùy chọn khi nhận trả">
+        </label>
+      </div>
+    </div>
+  </div>`).join('');
+
+  const alreadyEl = byId('return-already-done');
+  if (returned.length > 0) {
+    alreadyEl.hidden = false;
+    alreadyEl.innerHTML = `<strong>Đã xử lý trước đó:</strong> ${returned.map((item) =>
+      `${escapeHTML(item.unitCode)} (${unitStatusLabels[item.status] ?? item.status})`
+    ).join(', ')}`;
+  } else {
+    alreadyEl.hidden = true;
+  }
+
+  updateReturnDialogVisuals();
+  returnDialog.showModal();
+}
+
+function openExtensionDialog(loan) {
+  activeExtensionLoan = loan;
+  extensionForm.reset();
+  byId('extension-error').hidden = true;
+  const extraDays = loan.summary?.policyDays ?? 3;
+  const projected = new Date(Date.parse(loan.dueAt) + extraDays * 86_400_000).toISOString();
+  const codes = loan.items.map((item) => item.unitCode).join(', ');
+
+  byId('extension-meta').innerHTML = `Phiếu <strong>#${loan.id}</strong> (${escapeHTML(codes)}) · ${escapeHTML(formatLoanTitle(loan))}`;
+  byId('extension-policy').innerHTML = `<strong>Hạn trả hiện tại:</strong> ${dateLabel(loan.dueAt)}<br>` +
+    `<strong>Hạn mới dự kiến (+${extraDays} ngày theo Strategy):</strong> ${dateLabel(projected)}<br>` +
+    `Mỗi phiếu được gia hạn tối đa 1 lần và cần gửi trước hạn trả.`;
+
+  extensionDialog.showModal();
+  byId('extension-reason').focus();
+}
+
+function openExtensionReviewDialog(loan) {
+  const ext = loan.summary?.pendingExtension;
+  if (!ext) return;
+  activeReviewLoan = { loan, extension: ext };
+  byId('extension-review-error').hidden = true;
+  byId('extension-review-note').value = '';
+  const codes = loan.items.map((item) => item.unitCode).join(', ');
+
+  byId('extension-review-meta').innerHTML = `Phiếu <strong>#${loan.id}</strong> · Người mượn: <strong>${escapeHTML(loan.borrowerName)}</strong> (${escapeHTML(codes)})`;
+  byId('extension-review-detail').innerHTML = `<strong>Lý do sinh viên gửi:</strong> ${escapeHTML(ext.reason)}<br>` +
+    `<strong>Hạn hiện tại:</strong> ${dateLabel(ext.previousDueAt)} → <strong>Hạn đề xuất (+${ext.extraDays} ngày):</strong> ${dateLabel(ext.proposedDueAt)}`;
+
+  extensionReviewDialog.showModal();
+  byId('extension-review-note').focus();
 }
 
 function setNavExpanded(expanded) {
@@ -282,7 +725,16 @@ byId('nav-links').addEventListener('click', (event) => {
 document.addEventListener('click', (event) => {
   if (!navigation.contains(event.target)) setNavExpanded(false);
   if (!rolePicker.contains(event.target)) rolePicker.open = false;
+
+  const closeBtn = event.target.closest('[data-close-dialog]');
+  if (closeBtn && !busy) {
+    byId(closeBtn.dataset.closeDialog)?.close();
+  }
 });
+
+for (const dialogEl of allDialogs) {
+  dialogEl.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
+}
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
@@ -313,6 +765,7 @@ rolePicker.addEventListener('click', (event) => {
   perform(async () => {
     const nextDashboard = await api('/dashboard', { role });
     currentRole = role;
+    loanFilter = 'all';
     localStorage.setItem('equipment-demo-role', role);
     dashboard = nextDashboard;
     renderDashboard();
@@ -332,6 +785,13 @@ byId('categories').addEventListener('click', (event) => {
   renderEquipment();
 });
 
+byId('loan-filters').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-loan-filter]');
+  if (!button) return;
+  loanFilter = button.dataset.loanFilter;
+  renderLoans();
+});
+
 byId('equipment-list').addEventListener('click', (event) => {
   const button = event.target.closest('[data-request]');
   if (!button || busy) return;
@@ -339,18 +799,49 @@ byId('equipment-list').addEventListener('click', (event) => {
   if (item?.available) openLoanDialog(item);
 });
 
-byId('close-dialog').addEventListener('click', () => dialog.close());
-dialog.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
+byId('add-loan-line').addEventListener('click', () => {
+  const availableItems = dashboard.equipment.filter((item) => item.available > 0);
+  if (!availableItems.length) return;
+  const usedIds = new Set(draftLines.map((line) => line.equipmentId));
+  const next = availableItems.find((item) => !usedIds.has(item.id)) ?? availableItems[0];
+  draftLines.push({ equipmentId: next.id, quantity: 1 });
+  renderDraftLines();
+});
 
-form.addEventListener('submit', (event) => {
+byId('loan-lines-builder').addEventListener('change', (event) => {
+  const row = event.target.closest('[data-line-index]');
+  if (!row) return;
+  const index = Number(row.dataset.lineIndex);
+  draftLines[index] = {
+    equipmentId: row.querySelector('[data-line-equipment]').value,
+    quantity: Math.max(1, Number(row.querySelector('[data-line-qty]').value) || 1),
+  };
+  renderDraftLines();
+});
+
+byId('loan-lines-builder').addEventListener('click', (event) => {
+  const removeBtn = event.target.closest('[data-remove-line]');
+  if (!removeBtn || draftLines.length <= 1) return;
+  draftLines.splice(Number(removeBtn.dataset.removeLine), 1);
+  renderDraftLines();
+});
+
+loanForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const error = byId('form-error');
   error.hidden = true;
 
+  const items = Array.from(byId('loan-lines-builder').querySelectorAll('[data-line-index]')).map((row) => ({
+    equipmentId: row.querySelector('[data-line-equipment]').value,
+    quantity: Number(row.querySelector('[data-line-qty]').value),
+  }));
+
   perform(async () => {
-    const payload = { equipmentId: selectedEquipment.id, purpose: byId('purpose').value };
-    await api('/loans', { method: 'POST', payload });
-    dialog.close();
+    await api('/loans', {
+      method: 'POST',
+      payload: { items, purpose: byId('purpose').value },
+    });
+    loanDialog.close();
     await updateDashboardAfterChange('Đã gửi yêu cầu mượn.');
     location.hash = 'phieu-muon';
   }, (failure) => {
@@ -360,15 +851,164 @@ form.addEventListener('submit', (event) => {
 });
 
 byId('loans-list').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action]');
-  if (!button) return;
-  const { loan, action } = button.dataset;
+  const handoverBtn = event.target.closest('[data-open-handover]');
+  if (handoverBtn) {
+    const loan = dashboard.loans.find((item) => item.id === Number(handoverBtn.dataset.openHandover));
+    if (loan) openHandoverDialog(loan);
+    return;
+  }
+
+  const returnBtn = event.target.closest('[data-open-return]');
+  if (returnBtn) {
+    const loan = dashboard.loans.find((item) => item.id === Number(returnBtn.dataset.openReturn));
+    if (loan) openReturnDialog(loan);
+    return;
+  }
+
+  const extensionBtn = event.target.closest('[data-open-extension]');
+  if (extensionBtn) {
+    const loan = dashboard.loans.find((item) => item.id === Number(extensionBtn.dataset.openExtension));
+    if (loan) openExtensionDialog(loan);
+    return;
+  }
+
+  const reviewBtn = event.target.closest('[data-open-review]');
+  if (reviewBtn) {
+    const loan = dashboard.loans.find((item) => item.id === Number(reviewBtn.dataset.openReview));
+    if (loan) openExtensionReviewDialog(loan);
+    return;
+  }
+
+  const actionBtn = event.target.closest('[data-action]');
+  if (!actionBtn) return;
+  const { loan, action } = actionBtn.dataset;
 
   perform(async () => {
     await api(`/loans/${loan}/actions`, { method: 'POST', payload: { action } });
     await updateDashboardAfterChange(actionLabels[action][1]);
   });
 });
+
+handoverForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeHandoverLoan) return;
+  const error = byId('handover-error');
+  error.hidden = true;
+
+  const items = Array.from(byId('handover-items').querySelectorAll('[data-handover-item]')).map((card) => ({
+    loanItemId: Number(card.dataset.handoverItem),
+    accessoriesOk: card.querySelector('[data-field="accessoriesOk"]').checked,
+    condition: card.querySelector('[data-field="condition"]').value,
+    note: card.querySelector('[data-field="note"]').value,
+  }));
+
+  perform(async () => {
+    const updated = await api(`/loans/${activeHandoverLoan.id}/handover`, {
+      method: 'POST',
+      payload: { items },
+    });
+    handoverDialog.close();
+    await updateDashboardAfterChange(`Đã bàn giao phiếu #${updated.id}. Hạn trả: ${dateLabel(updated.dueAt)}.`);
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+byId('handover-items').addEventListener('change', (event) => {
+  const card = event.target.closest('[data-handover-item]');
+  if (!card) return;
+  const accessoriesOk = card.querySelector('[data-field="accessoriesOk"]').checked;
+  const condition = card.querySelector('[data-field="condition"]').value;
+  const noteInput = card.querySelector('[data-field="note"]');
+  const needNote = !accessoriesOk || condition === 'minor_wear';
+  noteInput.placeholder = needNote
+    ? 'Bắt buộc ghi rõ tình trạng hoặc phụ kiện trước khi giao'
+    : 'Ví dụ: Đủ pin, sạc, túi đựng';
+});
+
+byId('return-items').addEventListener('change', updateReturnDialogVisuals);
+
+returnForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeReturnLoan) return;
+  const error = byId('return-error');
+  error.hidden = true;
+
+  const items = Array.from(byId('return-items').querySelectorAll('[data-return-item]'))
+    .filter((card) => card.querySelector('[data-field="selected"]').checked)
+    .map((card) => ({
+      loanItemId: Number(card.dataset.returnItem),
+      accessoriesStatus: card.querySelector('[data-field="accessoriesStatus"]').value,
+      condition: card.querySelector('[data-field="condition"]').value,
+      note: card.querySelector('[data-field="note"]').value,
+    }));
+
+  if (!items.length) {
+    error.textContent = 'Vui lòng chọn ít nhất một thiết bị để nhận trả.';
+    error.hidden = false;
+    return;
+  }
+
+  perform(async () => {
+    const updated = await api(`/loans/${activeReturnLoan.id}/returns`, {
+      method: 'POST',
+      payload: { items },
+    });
+    returnDialog.close();
+    const message = updated.status === 'returned'
+      ? `Đã hoàn tất nhận trả phiếu #${updated.id}.`
+      : `Đã nhận trả ${items.length} thiết bị (còn ${updated.summary.unreturnedUnits} chiếc chưa trả).`;
+    await updateDashboardAfterChange(message);
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+extensionForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeExtensionLoan) return;
+  const error = byId('extension-error');
+  error.hidden = true;
+
+  perform(async () => {
+    await api(`/loans/${activeExtensionLoan.id}/extensions`, {
+      method: 'POST',
+      payload: { reason: byId('extension-reason').value },
+    });
+    extensionDialog.close();
+    await updateDashboardAfterChange('Đã gửi yêu cầu gia hạn cho thủ kho.');
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+});
+
+function submitExtensionReview(decision) {
+  if (!activeReviewLoan) return;
+  const error = byId('extension-review-error');
+  error.hidden = true;
+
+  perform(async () => {
+    const { loan, extension } = activeReviewLoan;
+    const updated = await api(`/loans/${loan.id}/extensions/${extension.id}/review`, {
+      method: 'POST',
+      payload: { decision, reviewNote: byId('extension-review-note').value },
+    });
+    extensionReviewDialog.close();
+    const msg = decision === 'approve'
+      ? `Đã duyệt gia hạn phiếu #${updated.id}. Hạn trả mới: ${dateLabel(updated.dueAt)}.`
+      : `Đã từ chối yêu cầu gia hạn phiếu #${updated.id}.`;
+    await updateDashboardAfterChange(msg);
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
+  });
+}
+
+byId('approve-extension-btn').addEventListener('click', () => submitExtensionReview('approve'));
+byId('reject-extension-btn').addEventListener('click', () => submitExtensionReview('reject'));
 
 byId('check-overdue').addEventListener('click', () => perform(async () => {
   const { count } = await api('/loans/overdue-check', { method: 'POST' });
