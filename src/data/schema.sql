@@ -139,3 +139,15 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT,
   UNIQUE (loan_id, event_key)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS loan_reminders (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  reminder_type TEXT NOT NULL CHECK (reminder_type IN ('due_soon', 'overdue')),
+  due_at TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  UNIQUE (loan_id, reminder_type, due_at)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS loan_reminders_lookup
+  ON loan_reminders (loan_id, reminder_type, due_at);

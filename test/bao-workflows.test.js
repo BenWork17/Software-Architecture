@@ -168,7 +168,7 @@ describe('Kiểm thử trực tiếp các lớp Design Patterns chuẩn OOP (Fac
       type: 'overdue',
       loan: { id: 9, borrowerId: 'demo-student', equipmentName: 'Zoom H5', dueAt: '2026-12-01T08:00:00.000Z' },
     });
-    assert.equal(notice.eventKey, 'overdue');
+    assert.equal(notice.eventKey, 'overdue:2026-12-01T08:00:00.000Z');
     assert.equal(notice.userId, 'demo-student');
   });
 });

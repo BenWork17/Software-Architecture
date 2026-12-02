@@ -21,9 +21,9 @@ Tài liệu này giải thích ngắn gọn, dễ hiểu các **Model Architectu
 - **Giải quyết vấn đề gì:** Với quy mô kho thiết bị của một khoa, việc tách nhỏ thành nhiều microservice sẽ làm tăng độ phức tạp triển khai, tốn chi phí gọi mạng và khó giữ tính toàn vẹn giao dịch khi vừa cập nhật phiếu mượn vừa cập nhật tồn kho vật lý và ghi nhận bảo trì. Chạy nguyên khối trên 1 server Node.js kết nối 1 cơ sở dữ liệu MongoDB cho phép gói toàn bộ thao tác mượn/trả/bảo trì/thông báo trong một giao dịch duy nhất (`session.withTransaction` trên MongoDB hoặc `BEGIN IMMEDIATE` trên SQLite khi chạy kiểm thử).
 - **Sử dụng như thế nào:** Khi chạy `npm.cmd start`, tệp `src/server.js` kết nối MongoDB từ `.env` và khởi động một HTTP server duy nhất ở cổng `4173` phục vụ cả tệp tĩnh (`web/`) lẫn các tuyến `/api/*`.
 - **Nằm ở đâu trong code:**
-  - Điểm khởi động tiến trình duy nhất và kết nối MongoDB: `src/server.js:18-50`.
-  - Phục vụ cả API và tệp giao diện trong cùng handler: `src/presentation/http.js:63-173`.
-  - Khởi tạo giao dịch dữ liệu: `src/data/mongo-loan-repository.js:128-137` (MongoDB) và `src/data/sqlite-repository.js:62-87` (SQLite cho kiểm thử).
+  - Điểm khởi động tiến trình duy nhất và kết nối MongoDB: `src/server.js:18-52`.
+  - Phục vụ cả API và tệp giao diện trong cùng handler: `src/presentation/http.js:113-270`.
+  - Khởi tạo giao dịch dữ liệu: `src/data/mongo-loan-repository.js:130-140` (MongoDB) và `src/data/sqlite-repository.js:62-87` (SQLite cho kiểm thử).
 
 ### 1.2. Layered Architecture (N-Tier) (kiến trúc phân lớp 4 tầng)
 
@@ -35,17 +35,17 @@ Tài liệu này giải thích ngắn gọn, dễ hiểu các **Model Architectu
 flowchart TB
     P["Tầng 1: Presentation (web/ và src/presentation/http.js)"] --> A["Tầng 2: Application (src/application/loan-service.js)"]
     A --> D["Tầng 3: Domain (src/domain/*.js)"]
-    A --> DB["Tầng 4: Data Access (src/data/mongo-loan-repository.js, sqlite-repository.js)"]
+    A --> DB["Tầng 4: Data Access (src/data/mongo-loan-repository.js, mongo-mappers.js, mongo-seed.js)"]
 ```
 
 - **Trách nhiệm và vị trí của từng tầng trong code:**
 
 | Tầng | Đường dẫn trong mã nguồn | Trách nhiệm cụ thể |
 | --- | --- | --- |
-| Presentation | `web/index.html`, `web/styles.css`, `web/app.js`, `src/presentation/http.js:63-173` | Hiển thị giao diện, đọc HTTP request, chuyển JSON và trả mã lỗi HTTP (`400`, `401`, `403`, `404`, `409`). |
-| Application | `src/application/loan-service.js:36-353` | Điều phối từng chức năng (bàn giao, nhận trả, gia hạn, kiểm tra quá hạn), mở giao dịch và gọi tầng Domain + Data Access. |
-| Domain | `src/domain/loan-state.js:1-193`, `src/domain/due-date-strategy.js:1-114`, `src/domain/loan-request-adapter.js:1-84`, `src/domain/loan-events.js:1-183`, `src/domain/loans.js:1-329` | Chứa toàn bộ luật nghiệp vụ thuần (State, Strategy, Factory Method, Adapter, Observer), không import MongoDB, SQLite hay HTTP. |
-| Data Access | `src/data/mongo-loan-repository.js:43-1032`, `src/data/mongo-account-repository.js:109-120`, `src/data/sqlite-repository.js:25-530` | Quản lý 9 collection MongoDB (`kho_thiet_bi`), chỉ mục, giao dịch ACID và giữ tương thích SQLite cho các bộ test cũ. |
+| Presentation | `web/index.html`, `web/styles.css`, `web/app.js`, `web/bao-workflows.js:10-368`, `src/presentation/http.js:113-270` | Hiển thị giao diện, tách riêng 4 hộp thoại của Bảo sang `web/bao-workflows.js`, đọc HTTP request, chuyển JSON và trả mã lỗi HTTP (`400`, `401`, `403`, `404`, `409`). |
+| Application | `src/application/loan-service.js:42-433` | Điều phối từng chức năng (bàn giao, nhận trả, gia hạn, kiểm tra quá hạn), mở giao dịch và gọi tầng Domain + Data Access. |
+| Domain | `src/domain/loan-state.js:1-193`, `src/domain/due-date-strategy.js:1-114`, `src/domain/loan-request-adapter.js:1-84`, `src/domain/loan-events.js:1-222`, `src/domain/loans.js:1-329` | Chứa toàn bộ luật nghiệp vụ thuần (State, Strategy, Factory Method, Adapter, Observer), không import MongoDB, SQLite hay HTTP. |
+| Data Access | `src/data/mongo-loan-repository.js:49-755`, `src/data/mongo-mappers.js:7-184`, `src/data/mongo-seed.js:4-257`, `src/data/mongo-account-repository.js:109-120`, `src/data/sqlite-repository.js:25-530` | Quản lý các collection MongoDB (`kho_thiet_bi`), tách riêng ánh xạ DTO (`mongo-mappers.js`) và dữ liệu mẫu (`mongo-seed.js`), giao dịch ACID và giữ tương thích SQLite cho các bộ test cũ. |
 
 ### 1.3. MVC (Model - View - Controller)
 
@@ -55,7 +55,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    U["Người dùng (Sinh viên / Thủ kho)"] -->|"bấm nút / gửi form"| C["Controller (web/app.js events & src/presentation/http.js)"]
+    U["Người dùng (Sinh viên / Thủ kho)"] -->|"bấm nút / gửi form"| C["Controller (web/app.js, web/bao-workflows.js & src/presentation/http.js)"]
     C -->|"gọi xử lý & lưu dữ liệu"| M["Model (LoanService, src/domain/*, src/data/*)"]
     M -->|"trả JSON dữ liệu mới"| C
     C -->|"yêu cầu vẽ lại"| V["View (web/index.html, web/styles.css, render*)"]
@@ -63,9 +63,9 @@ flowchart LR
 ```
 
 - **Nằm ở đâu trong code:**
-  - **Model:** Lớp nghiệp vụ và dữ liệu tại `src/domain/*.js`, `src/application/loan-service.js:36-353`, `src/data/mongo-loan-repository.js:43-1032` và biến trạng thái `dashboard` phía client (`web/app.js:129`).
-  - **View:** Cấu trúc giao diện và 6 hộp thoại `<dialog>` tại `web/index.html:40-276`, định dạng tại `web/styles.css`, và các hàm chuyên vẽ DOM gồm `renderEquipment`, `renderMetrics`, `renderLoans`, `renderMaintenance`, `renderNotifications` (`web/app.js:229-505`).
-  - **Controller:** Phía server là `createHttpHandler` (`src/presentation/http.js:63-173`) nhận request và gọi `LoanService`; phía client là các bộ lắng nghe sự kiện (`web/app.js:842-1302`) bắt thao tác bấm nút/submit modal, gọi API rồi gọi `refresh()` để cập nhật View.
+  - **Model:** Lớp nghiệp vụ và dữ liệu tại `src/domain/*.js`, `src/application/loan-service.js:42-433`, `src/data/mongo-loan-repository.js:49-755` và biến trạng thái `dashboard` phía client (`web/app.js:147`).
+  - **View:** Cấu trúc giao diện và các hộp thoại `<dialog>` tại `web/index.html`, định dạng tại `web/styles.css`, và các hàm chuyên vẽ DOM gồm `renderEquipment`, `renderMetrics`, `renderLoans`, `renderMaintenance`, `renderNotifications` (`web/app.js:262-750`).
+  - **Controller:** Phía server là `createHttpHandler` (`src/presentation/http.js:113-270`) nhận request và gọi `LoanService`; phía client là các bộ lắng nghe sự kiện trong `web/app.js:1066-1471` và mô-đun hộp thoại `web/bao-workflows.js:10-368` bắt thao tác submit modal, gọi API rồi gọi `refresh()` để cập nhật View.
 
 ---
 
@@ -105,8 +105,8 @@ classDiagram
 - **Nằm ở đâu trong code:**
   - Lớp cơ sở `DueDateStrategy`, 2 Concrete Strategy `ShortLoanStrategy` (3 ngày) và `StandardLoanStrategy` (7 ngày): `src/domain/due-date-strategy.js:8-43`.
   - Context `DueDateCalculator` chọn chiến lược ngắn nhất cho phiếu đa nhóm: `src/domain/due-date-strategy.js:70-94`.
-  - Nơi sử dụng khi bàn giao: `src/application/loan-service.js:201`.
-  - Nơi sử dụng khi tính ngày cộng thêm cho gia hạn: `src/domain/loans.js:240-242`.
+  - Nơi sử dụng khi bàn giao: `src/application/loan-service.js:254`.
+  - Nơi sử dụng khi tính ngày cộng thêm cho gia hạn: `src/domain/loans.js:251-253`.
 
 ```js
 // src/domain/due-date-strategy.js:30-43, 70-85
@@ -153,8 +153,8 @@ stateDiagram-v2
 - **Nằm ở đâu trong code:**
   - Lớp cơ sở `LoanState`: `src/domain/loan-state.js:12-54`.
   - 6 lớp Concrete State (`PendingState`, `ApprovedState`, `BorrowedState`, `ReturnedState`, `RejectedState`, `CancelledState`): `src/domain/loan-state.js:56-144`.
-  - Gọi đối tượng State khi bàn giao và nhận trả: `src/application/loan-service.js:196` và `src/application/loan-service.js:223`.
-  - Gọi đối tượng State khi xin và duyệt gia hạn: `src/domain/loans.js:217` và `src/domain/loans.js:265`.
+  - Gọi đối tượng State khi bàn giao và nhận trả: `src/application/loan-service.js:249` và `src/application/loan-service.js:276`.
+  - Gọi đối tượng State khi xin và duyệt gia hạn: `src/domain/loans.js:229` và `src/domain/loans.js:268`.
 
 ```js
 // src/domain/loan-state.js:83-126
@@ -201,8 +201,8 @@ export class BorrowedState extends LoanState {
 ### 2.3. Observer (nhóm Hành vi)
 
 - **Ý tưởng ngắn gọn:** Khi phiếu mượn xảy ra một sự kiện (bàn giao, trả một phần, hoàn tất, xin gia hạn, duyệt/từ chối gia hạn, quá hạn), đối tượng phát sự kiện (**Subject**) tự động báo cho các đối tượng lắng nghe (**Observer**) xử lý mà không cần viết cứng logic thông báo vào luồng chính.
-- **Giải quyết vấn đề gì:** Trong hệ thống có tới 10 loại sự kiện cần tạo thông báo cho sinh viên hoặc thủ kho. Nếu viết trực tiếp câu lệnh tạo và lưu thông báo vào từng hàm trong `LoanService`, lớp nghiệp vụ sẽ phình to và khó mở rộng khi Vũ bổ sung tính năng nhắc hạn 24 giờ hoặc các kênh thông báo mới.
-- **Sử dụng như thế nào:** `LoanEvents` là Subject lưu danh sách Observer qua `subscribe()`/`unsubscribe()` và phát sự kiện bất đồng bộ bằng `await publish(event)`. `NotificationObserver` là Concrete Observer cài đặt phương thức `update(event)` để lưu thông báo vào MongoDB (hoặc SQLite khi chạy kiểm thử) trong cùng giao dịch. Nhờ ràng buộc duy nhất `(loanId, eventKey)` trên collection `notifications` (`src/data/mongo-loan-repository.js:124`), sự kiện `overdue` chạy kiểm tra nhiều lần chỉ tạo đúng 1 thông báo.
+- **Giải quyết vấn đề gì:** Trong hệ thống có tới 11 loại sự kiện cần tạo thông báo cho sinh viên hoặc thủ kho (duyệt, từ chối, hủy, bàn giao, trả một phần, hoàn tất, nhắc trước hạn 24 giờ, quá hạn, xin/duyệt/từ chối gia hạn). Nếu viết trực tiếp câu lệnh tạo và lưu thông báo vào từng hàm trong `LoanService`, lớp nghiệp vụ sẽ phình to và khó mở rộng khi bổ sung kênh thông báo mới.
+- **Sử dụng như thế nào:** `LoanEvents` là Subject lưu danh sách Observer qua `subscribe()`/`unsubscribe()`/`on()` và phát sự kiện bất đồng bộ bằng `await publish(event)`. `NotificationObserver` là Concrete Observer cài đặt phương thức `update(event)` để lưu thông báo vào MongoDB (hoặc SQLite khi chạy kiểm thử) trong cùng giao dịch. Nhờ ràng buộc duy nhất `(loanId, eventKey)` trên collection `notifications` (`src/data/mongo-loan-repository.js:126`), sự kiện `due_soon` và `overdue` chạy kiểm tra nhiều lần chỉ tạo đúng 1 thông báo cho cùng hạn trả.
 
 ```mermaid
 sequenceDiagram
@@ -217,22 +217,28 @@ sequenceDiagram
 ```
 
 - **Nằm ở đâu trong code:**
-  - Subject `LoanEvents` (`subscribe`, `unsubscribe`, `publish`): `src/domain/loan-events.js:125-143`.
-  - Concrete Observer `NotificationObserver` (`update(event)`): `src/domain/loan-events.js:149-178`.
+  - Subject `LoanEvents` (`subscribe`, `unsubscribe`, `on`, `publish`): `src/domain/loan-events.js:151-182`.
+  - Concrete Observer `NotificationObserver` (`update(event)`): `src/domain/loan-events.js:188-217`.
   - Đăng ký Observer khi khởi động server: `src/server.js:38-39`.
-  - Các điểm phát sự kiện trong `LoanService`: `src/application/loan-service.js:186, 214, 239-244, 277-282, 329-334, 345`.
+  - Các điểm phát sự kiện trong `LoanService`: `src/application/loan-service.js:233, 268, 293-298, 330-335, 379-384`.
 
 ```js
-// src/domain/loan-events.js:125-178
+// src/domain/loan-events.js:151-217
 export class LoanEvents {
   #observers = new Set();
+  #typedObservers = new Map();
   subscribe(observer) { this.#observers.add(observer); return () => this.unsubscribe(observer); }
   unsubscribe(observer) { this.#observers.delete(observer); }
+  on(type, observer) {
+    const handlers = this.#typedObservers.get(type) ?? new Set();
+    handlers.add(observer);
+    this.#typedObservers.set(type, handlers);
+    return () => handlers.delete(observer);
+  }
   async publish(event) {
-    for (const observer of this.#observers) {
-      if (typeof observer === 'function') await observer(event);
-      else if (observer && typeof observer.update === 'function') await observer.update(event);
-    }
+    for (const observer of this.#observers) await notifySingleObserver(observer, event);
+    const typed = this.#typedObservers.get(event.type);
+    if (typed) for (const observer of typed) await notifySingleObserver(observer, event);
   }
 }
 
@@ -269,7 +275,7 @@ export class NotificationObserver {
 - **Nằm ở đâu trong code:**
   - `LoanStateFactory.create(status)`: `src/domain/loan-state.js:149-168`.
   - `DueDateStrategyFactory.create(category)`: `src/domain/due-date-strategy.js:51-64`.
-  - `NotificationFactory.create(event, staffId)`: `src/domain/loan-events.js:21-119`.
+  - `NotificationFactory.create(event, staffId)`: `src/domain/loan-events.js:25-131`.
 
 ```js
 // src/domain/due-date-strategy.js:51-64
@@ -301,8 +307,8 @@ export class DueDateStrategyFactory {
   - `ReturnPayloadAdapter.adapt(unreturnedItems, payload)` đổi payload nhận trả trống thành danh sách nhận trả mặc định cho toàn bộ chiếc chưa trả.
 - **Nằm ở đâu trong code:**
   - Định nghĩa cả 3 lớp Adapter: `src/domain/loan-request-adapter.js:7-84`.
-  - Gọi `LoanRequestAdapter.adapt`: `src/application/loan-service.js:103`.
-  - Gọi `HandoverPayloadAdapter.adapt` và `ReturnPayloadAdapter.adapt`: `src/domain/loans.js:88` và `src/domain/loans.js:146`.
+  - Gọi `LoanRequestAdapter.adapt`: `src/application/loan-service.js:168`.
+  - Gọi `HandoverPayloadAdapter.adapt` và `ReturnPayloadAdapter.adapt`: `src/domain/loans.js:143` và `src/domain/loans.js:219`.
 
 ```js
 // src/domain/loan-request-adapter.js:54-66
@@ -340,8 +346,8 @@ flowchart LR
 ```
 
 - **Nằm ở đâu trong code:**
-  - Lớp Facade `LoanService`: `src/application/loan-service.js:36-353` (tiêu biểu: `handoverLoan` dòng `192-217`, `returnLoanItems` dòng `219-247`, `requestExtension` dòng `249-285`, `reviewExtension` dòng `287-337`).
-  - Tầng HTTP gọi qua Facade: `src/presentation/http.js:64-93`.
+  - Lớp Facade `LoanService`: `src/application/loan-service.js:42-433` (tiêu biểu: `handoverLoan` dòng `246-271`, `returnLoanItems` dòng `273-301`, `requestExtension` dòng `303-338`, `reviewExtension` dòng `340-387`).
+  - Tầng HTTP gọi qua Facade: `src/presentation/http.js:114-174`.
 
 ---
 
@@ -350,23 +356,27 @@ flowchart LR
 - **Ý tưởng ngắn gọn:** Thay vì để một lớp tự tạo các đối tượng phụ thuộc bên trong bằng `new ...`, các phụ thuộc được truyền (tiêm) từ bên ngoài vào qua constructor hoặc tham số hàm.
 - **Giải quyết vấn đề gì:** Các quy tắc của Bảo phụ thuộc trực tiếp vào thời gian thực (bàn giao +3/+7 ngày, chỉ cho gia hạn trước hạn, kiểm tra quá hạn sau hạn) và cơ sở dữ liệu (`MongoLoanRepository` trên MongoDB Atlas khi chạy thật, hoặc `SqliteRepository` / MongoDB giả lập khi chạy test). Nếu `LoanService` tự gọi `new Date()` cứng hoặc tự mở kết nối MongoDB cố định bên trong, việc chạy test tự động sẽ không thể tua nhanh thời gian, không thể chạy kiểm thử ngoại tuyến và khi đổi cơ sở dữ liệu phải viết lại toàn bộ nghiệp vụ.
 - **Sử dụng như thế nào:** `LoanService` nhận 3 phụ thuộc qua constructor: `constructor(repository, events, clock = () => new Date())`.
-  - Khi chạy ứng dụng thật (`src/server.js:27-47`), hệ thống kết nối MongoDB qua `connectMongo`, tạo `LoanEvents` kèm `NotificationObserver(mongo.loans)` rồi tiêm `mongo.loans` vào `LoanService`, sau đó tiêm `loanService` vào `createHttpHandler(loanService, auth)`.
-  - Khi chạy kiểm thử ngoại tuyến, `test/bao-workflows.test.js:35-64` tiêm `SqliteRepository` tạm cùng đồng hồ `clock` giả lập, còn `test/mongo-loan-repository.test.js:238-278` tiêm `MongoLoanRepository` chạy trên MongoDB giả lập cùng đồng hồ `clock` tua nhanh thời gian.
+  - Khi chạy ứng dụng thật (`src/server.js:27-49`), hệ thống kết nối MongoDB qua `connectMongo`, tạo `LoanEvents` kèm `NotificationObserver(mongo.loans)` rồi tiêm `mongo.loans` vào `LoanService`, sau đó tiêm `loanService` vào `createHttpHandler(loanService, auth)`.
+  - Ở phía trình duyệt, `web/bao-workflows.js:10-21` cũng nhận toàn bộ hàm tiện ích (`api`, `byId`, `perform`, `updateDashboardAfterChange`) qua tham số của `initBaoWorkflows(...)` (`web/app.js:131-142`) để tách rời 4 hộp thoại nghiệp vụ của Bảo khỏi tệp giao diện dùng chung.
+  - Khi chạy kiểm thử ngoại tuyến, `test/bao-workflows.test.js:35-64` tiêm `SqliteRepository` tạm cùng đồng hồ `clock` giả lập, còn `test/mongo-loan-repository.test.js:240-280` tiêm `MongoLoanRepository` chạy trên MongoDB giả lập cùng đồng hồ `clock` tua nhanh thời gian.
 - **Nằm ở đâu trong code:**
-  - Constructor Injection của `LoanService`: `src/application/loan-service.js:41-45`.
-  - Function Injection cho HTTP Controller: `src/presentation/http.js:63`.
-  - Điểm lắp ráp khi chạy thật trên MongoDB: `src/server.js:27-47`.
-  - Tiêm phụ thuộc giả lập (`clock` + kho dữ liệu kiểm thử) trong test: `test/bao-workflows.test.js:35-64` và `test/mongo-loan-repository.test.js:238-278`.
+  - Constructor Injection của `LoanService`: `src/application/loan-service.js:49-55`.
+  - Function Injection cho HTTP Controller: `src/presentation/http.js:113`.
+  - Function Injection cho mô-đun giao diện Bảo: `web/bao-workflows.js:10-21` và `web/app.js:131-142`.
+  - Điểm lắp ráp khi chạy thật trên MongoDB: `src/server.js:27-49`.
+  - Tiêm phụ thuộc giả lập (`clock` + kho dữ liệu kiểm thử) trong test: `test/bao-workflows.test.js:35-64` và `test/mongo-loan-repository.test.js:240-280`.
 
 ```js
-// src/application/loan-service.js:41-45
+// src/application/loan-service.js:49-55
 constructor(repository, events, clock = () => new Date()) {
   this.#repository = repository;
   this.#events = events;
   this.#clock = clock;
+  this.#reminders = new ReminderService(repository, events, clock);
+  this.#reports = new ReportService(repository, clock);
 }
 
-// src/server.js:27-47
+// src/server.js:27-49
 const mongo = await connectMongo(process.env.MONGODB_URI, process.env.MONGODB_DB ?? 'kho_thiet_bi');
 // ...
 const loanEvents = new LoanEvents();
@@ -382,10 +392,10 @@ const server = createServer(createHttpHandler(loanService, auth));
 
 | Câu hỏi thường gặp | Câu trả lời ngắn gọn (theo danh mục ra thi) | Vị trí mở nhanh trong code |
 | --- | --- | --- |
-| Hệ thống dùng kiến trúc gì? | **Monolithic Architecture** (1 server Node.js + 1 cơ sở dữ liệu MongoDB `kho_thiet_bi`), tổ chức theo **Layered Architecture (N-Tier)** 4 tầng, kết hợp **MVC** ở tầng web/HTTP. | `src/server.js:18-50`, `src/presentation/http.js:63-173`, `web/app.js` |
+| Hệ thống dùng kiến trúc gì? | **Monolithic Architecture** (1 server Node.js + 1 cơ sở dữ liệu MongoDB `kho_thiet_bi`), tổ chức theo **Layered Architecture (N-Tier)** 4 tầng, kết hợp **MVC** ở tầng web/HTTP. | `src/server.js:18-52`, `src/presentation/http.js:113-270`, `web/bao-workflows.js:10-368` |
 | Tính hạn trả 3/7 ngày cho phiếu nhiều nhóm dùng mẫu gì? | **Strategy** (`DueDateStrategy`, `ShortLoanStrategy`, `StandardLoanStrategy`, `DueDateCalculator`) + **Factory Method** (`DueDateStrategyFactory`). | `src/domain/due-date-strategy.js:8-94` |
 | Kiểm soát chuyển trạng thái bàn giao, gia hạn, trả từng chiếc dùng mẫu gì? | **State** (`LoanState` + 6 lớp `PendingState`, `ApprovedState`, `BorrowedState`, `ReturnedState`, `RejectedState`, `CancelledState`) + **Factory Method** (`LoanStateFactory`). | `src/domain/loan-state.js:12-168` |
-| Sinh thông báo khi bàn giao, gia hạn, trả một phần, quá hạn dùng mẫu gì? | **Observer** (`LoanEvents` là Subject, `NotificationObserver.update()` là Concrete Observer) + **Factory Method** (`NotificationFactory`). | `src/domain/loan-events.js:21-178` |
+| Sinh thông báo khi bàn giao, gia hạn, trả một phần, quá hạn dùng mẫu gì? | **Observer** (`LoanEvents` là Subject, `NotificationObserver.update()` là Concrete Observer) + **Factory Method** (`NotificationFactory`). | `src/domain/loan-events.js:25-217` |
 | Làm sao vừa hỗ trợ phiếu nhiều chiếc mới vừa giữ tương thích API cũ? | **Adapter** (`LoanRequestAdapter`, `HandoverPayloadAdapter`, `ReturnPayloadAdapter`). | `src/domain/loan-request-adapter.js:7-84` |
-| Lớp `LoanService` đóng vai trò gì trong kiến trúc? | **Facade** che giấu sự phối hợp giữa State, Strategy, Adapter, Observer và tầng dữ liệu MongoDB cho tầng HTTP; nhận phụ thuộc qua **Dependency Injection**. | `src/application/loan-service.js:36-353` |
-| Làm sao chuyển từ SQLite sang MongoDB và viết test quá hạn mà không sửa tầng Domain? | Dùng **Layered Architecture (N-Tier)** kết hợp **Dependency Injection** tiêm `MongoLoanRepository` khi chạy thật, tiêm `SqliteRepository` hoặc MongoDB giả lập cùng hàm `clock` trong test. | `src/application/loan-service.js:41-45`, `src/server.js:27-47`, `test/mongo-loan-repository.test.js:238-278` |
+| Lớp `LoanService` đóng vai trò gì trong kiến trúc? | **Facade** che giấu sự phối hợp giữa State, Strategy, Adapter, Observer và tầng dữ liệu MongoDB cho tầng HTTP; nhận phụ thuộc qua **Dependency Injection**. | `src/application/loan-service.js:42-433` |
+| Làm sao chuyển từ SQLite sang MongoDB và viết test quá hạn mà không sửa tầng Domain? | Dùng **Layered Architecture (N-Tier)** kết hợp **Dependency Injection** tiêm `MongoLoanRepository` khi chạy thật, tiêm `SqliteRepository` hoặc MongoDB giả lập cùng hàm `clock` trong test. | `src/application/loan-service.js:49-55`, `src/server.js:27-49`, `test/mongo-loan-repository.test.js:240-280` |

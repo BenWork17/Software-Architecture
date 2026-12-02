@@ -211,6 +211,11 @@ export class SqliteRepository {
     return this.#hydrateLoans(rows);
   }
 
+  listAllLoans() {
+    const rows = this.#database.prepare(`${loanQuery} ORDER BY l.created_at DESC, l.id DESC`).all();
+    return this.#hydrateLoans(rows);
+  }
+
   findLoan(id) {
     const row = this.#database.prepare(`${loanQuery} WHERE l.id = ?`).get(id);
     return row ? this.#hydrateLoans([row])[0] : undefined;
@@ -493,6 +498,29 @@ export class SqliteRepository {
     `).all();
   }
 
+  findLoansDueSoonWithoutReminder(now, until) {
+    const rows = this.#database.prepare(`
+      ${loanQuery}
+      WHERE l.status = 'borrowed'
+        AND l.due_at IS NOT NULL
+        AND l.due_at >= ?
+        AND l.due_at <= ?
+        AND EXISTS (
+          SELECT 1 FROM loan_items li WHERE li.loan_id = l.id AND li.status = 'borrowed'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM loan_reminders r
+          WHERE r.loan_id = l.id AND r.reminder_type = 'due_soon' AND r.due_at = l.due_at
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+          WHERE n.loan_id = l.id AND n.event_key = ('due_soon:' || l.due_at)
+        )
+      ORDER BY l.due_at ASC, l.id ASC
+    `).all(now, until);
+    return this.#hydrateLoans(rows);
+  }
+
   findOverdueWithoutNotice(now) {
     const rows = this.#database.prepare(`
       ${loanQuery}
@@ -503,10 +531,32 @@ export class SqliteRepository {
           SELECT 1 FROM loan_items li WHERE li.loan_id = l.id AND li.status = 'borrowed'
         )
         AND NOT EXISTS (
-          SELECT 1 FROM notifications n WHERE n.loan_id = l.id AND n.event_key = 'overdue'
+          SELECT 1 FROM loan_reminders r
+          WHERE r.loan_id = l.id AND r.reminder_type = 'overdue' AND r.due_at = l.due_at
         )
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+          WHERE n.loan_id = l.id AND n.event_key = ('overdue:' || l.due_at)
+        )
+      ORDER BY l.due_at ASC, l.id ASC
     `).all(now);
     return this.#hydrateLoans(rows);
+  }
+
+  recordLoanReminder(loanId, reminderType, dueAt, sentAt) {
+    return this.#database.prepare(`
+      INSERT OR IGNORE INTO loan_reminders (loan_id, reminder_type, due_at, sent_at)
+      VALUES (?, ?, ?, ?)
+    `).run(loanId, reminderType, dueAt, sentAt).changes;
+  }
+
+  listLoanReminders(loanId) {
+    return this.#database.prepare(`
+      SELECT id, loan_id AS loanId, reminder_type AS reminderType, due_at AS dueAt, sent_at AS sentAt
+      FROM loan_reminders
+      WHERE loan_id = ?
+      ORDER BY sent_at ASC, id ASC
+    `).all(loanId);
   }
 
   addNotification({ userId, loanId, type, eventKey = type, title, message, createdAt }) {
@@ -516,11 +566,39 @@ export class SqliteRepository {
     `).run(userId, loanId, type, eventKey, title, message, createdAt).changes;
   }
 
-  listNotifications(userId) {
+  listNotifications(userId, { unreadOnly = false } = {}) {
+    const unreadClause = unreadOnly ? 'AND read_at IS NULL' : '';
     return this.#database.prepare(`
       SELECT id, loan_id AS loanId, type, title, message, created_at AS createdAt, read_at AS readAt
-      FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC
+      FROM notifications
+      WHERE user_id = ? ${unreadClause}
+      ORDER BY created_at DESC, id DESC
     `).all(userId);
+  }
+
+  countUnreadNotifications(userId) {
+    return this.#database.prepare(`
+      SELECT COUNT(*) AS count
+      FROM notifications
+      WHERE user_id = ? AND read_at IS NULL
+    `).get(userId).count;
+  }
+
+  markNotificationRead(userId, notificationId, readAt) {
+    const existing = this.#database.prepare(`
+      SELECT id, loan_id AS loanId, type, title, message, created_at AS createdAt, read_at AS readAt
+      FROM notifications
+      WHERE id = ? AND user_id = ?
+    `).get(notificationId, userId);
+    if (!existing) return null;
+
+    if (!existing.readAt) {
+      this.#database.prepare(`
+        UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL
+      `).run(readAt, notificationId, userId);
+      return { ...existing, readAt };
+    }
+    return existing;
   }
 
   markAllRead(userId, readAt) {

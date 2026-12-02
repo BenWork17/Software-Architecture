@@ -40,6 +40,8 @@ function createFakeMongo() {
         if ('$in' in expected && !expected.$in.includes(value)) return false;
         if ('$ne' in expected && value === expected.$ne) return false;
         if ('$lt' in expected && !(value !== null && value !== undefined && value < expected.$lt)) return false;
+        if ('$gte' in expected && !(value !== null && value !== undefined && value >= expected.$gte)) return false;
+        if ('$lte' in expected && !(value !== null && value !== undefined && value <= expected.$lte)) return false;
       } else if (value !== expected) {
         return false;
       }
@@ -296,6 +298,7 @@ async function createMongoTestApp(initialNow = '2026-12-02T09:00:00.000Z') {
   }
 
   return {
+    base,
     db,
     loansRepo,
     loanService,
@@ -493,6 +496,54 @@ describe('MongoLoanRepository: toàn bộ chức năng Bảo, Chương, Minh tr�
       const secondOverdue = await app.call('/api/loans/overdue-check', { method: 'POST', cookie: staff });
       assert.equal(secondOverdue.status, 200);
       assert.equal(secondOverdue.body.count, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('tích hợp phần nhắc hạn, thông báo và báo cáo CSV của Vũ trên MongoLoanRepository + phục vụ /bao-workflows.js', async () => {
+    const app = await createMongoTestApp('2026-12-02T09:00:00.000Z');
+    try {
+      const sv = await app.login('sv01', 'student123');
+      const staff = await app.login('thukho', 'staff123');
+      const admin = await app.login('admin', 'admin123');
+
+      // Kiểm tra phục vụ tệp mô-đun giao diện mới của Bảo
+      const baoModuleRes = await fetch(app.base + '/bao-workflows.js');
+      assert.equal(baoModuleRes.status, 200);
+      assert.match(await baoModuleRes.text(), /export function initBaoWorkflows/);
+
+      // Quét nhắc hạn tổng hợp 2 lần liên tiếp trên MongoDB (idempotent qua collection loan_reminders)
+      const check1 = await app.call('/api/loans/reminders/check', { method: 'POST', cookie: staff });
+      assert.equal(check1.status, 200);
+      assert.equal(check1.body.overdueCount, 1);
+
+      const check2 = await app.call('/api/loans/reminders/check', { method: 'POST', cookie: staff });
+      assert.equal(check2.status, 200);
+      assert.equal(check2.body.totalCount, 0);
+
+      // Lọc thông báo chưa đọc & đánh dấu đọc từng thông báo trên MongoDB
+      const unread = await app.call('/api/notifications?unreadOnly=true', { cookie: sv });
+      assert.equal(unread.status, 200);
+      assert.ok(unread.body.unreadCount >= 2);
+
+      const markOne = await app.call(`/api/notifications/${unread.body.items[0].id}/read`, {
+        method: 'POST',
+        cookie: sv,
+      });
+      assert.equal(markOne.status, 200);
+      assert.equal(markOne.body.unreadCount, unread.body.unreadCount - 1);
+
+      // Báo cáo JSON và xuất CSV trên MongoDB khớp số liệu
+      const reportJson = await app.call('/api/reports?category=imaging', { cookie: admin });
+      assert.equal(reportJson.status, 200);
+      assert.ok(reportJson.body.summary.totalLoans >= 2);
+
+      const csvRes = await fetch(app.base + '/api/reports/export.csv?category=imaging', {
+        headers: { Cookie: admin },
+      });
+      assert.equal(csvRes.status, 200);
+      assert.match(csvRes.headers.get('content-type') ?? '', /text\/csv/);
     } finally {
       await app.close();
     }

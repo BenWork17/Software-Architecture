@@ -55,6 +55,8 @@ export {
   resolveLoanDueDateStrategy,
 };
 
+export const MAX_NOTE_LENGTH = 240;
+
 const HANDOVER_CONDITIONS = new Set(['good', 'minor_wear']);
 const RETURN_ACCESSORIES = new Set(['complete', 'missing']);
 const RETURN_CONDITIONS = new Set(['good', 'damaged']);
@@ -65,6 +67,12 @@ export function nextLoanStatus(loan, action, user) {
 
 export function normalizeLoanRequestInput(input) {
   return LoanRequestAdapter.adapt(input);
+}
+
+function normalizeOptionalNote(value, maxLengthMessage) {
+  const note = typeof value === 'string' ? value.trim() : '';
+  if (note.length > MAX_NOTE_LENGTH) throw new AppError(400, maxLengthMessage);
+  return note;
 }
 
 function findMatchingLoanItem(loanItems, entry) {
@@ -79,6 +87,53 @@ function findMatchingLoanItem(loanItems, entry) {
   return undefined;
 }
 
+/**
+ * Phân loại vấn đề khi nhận trả thiết bị để chuyển sang hàng đợi bảo trì (maintenance_records).
+ */
+export function classifyReturnIssue(condition, accessoriesStatus) {
+  if (condition === 'damaged' && accessoriesStatus === 'missing') return 'both';
+  if (condition === 'damaged') return 'damaged';
+  if (accessoriesStatus === 'missing') return 'missing_accessories';
+  return null;
+}
+
+function validateSingleHandoverItem(entry, reservedItems, seenIds) {
+  if (!entry || typeof entry !== 'object') {
+    throw new AppError(400, 'Dữ liệu kiểm tra bàn giao không hợp lệ.');
+  }
+  const item = findMatchingLoanItem(reservedItems, entry);
+  if (!item) {
+    throw new AppError(400, 'Không tìm thấy mã thiết bị đã giữ chỗ trong phiếu này.');
+  }
+  if (seenIds.has(item.id)) {
+    throw new AppError(400, `Thiết bị ${item.unitCode} bị trùng trong danh sách bàn giao.`);
+  }
+  seenIds.add(item.id);
+
+  const accessoriesOk = entry.accessoriesOk === undefined ? true : Boolean(entry.accessoriesOk);
+  const condition = entry.condition ?? 'good';
+  if (!HANDOVER_CONDITIONS.has(condition)) {
+    throw new AppError(400, `Tình trạng bàn giao không hợp lệ cho thiết bị ${item.unitCode}.`);
+  }
+
+  const note = normalizeOptionalNote(
+    entry.note,
+    `Ghi chú bàn giao cho thiết bị ${item.unitCode} tối đa ${MAX_NOTE_LENGTH} ký tự.`
+  );
+  if ((!accessoriesOk || condition === 'minor_wear') && !note) {
+    throw new AppError(400, `Vui lòng ghi rõ tình trạng hoặc phụ kiện trước khi bàn giao thiết bị ${item.unitCode}.`);
+  }
+
+  return {
+    loanItemId: item.id,
+    unitId: item.unitId,
+    unitCode: item.unitCode,
+    accessoriesOk,
+    condition,
+    note,
+  };
+}
+
 export function validateHandoverInput(loan, payload = {}) {
   const reservedItems = loan.items.filter((item) => item.status === 'reserved');
   if (!reservedItems.length) {
@@ -90,51 +145,69 @@ export function validateHandoverInput(loan, payload = {}) {
     throw new AppError(400, 'Vui lòng cung cấp thông tin kiểm tra cho các thiết bị cần bàn giao.');
   }
 
-  const seen = new Set();
-  const inspections = [];
+  const seenIds = new Set();
+  const inspections = rawItems.map((entry) => validateSingleHandoverItem(entry, reservedItems, seenIds));
 
-  for (const entry of rawItems) {
-    if (!entry || typeof entry !== 'object') {
-      throw new AppError(400, 'Dữ liệu kiểm tra bàn giao không hợp lệ.');
-    }
-    const item = findMatchingLoanItem(reservedItems, entry);
-    if (!item) {
-      throw new AppError(400, 'Không tìm thấy mã thiết bị đã giữ chỗ trong phiếu này.');
-    }
-    if (seen.has(item.id)) {
-      throw new AppError(400, `Thiết bị ${item.unitCode} bị trùng trong danh sách bàn giao.`);
-    }
-    seen.add(item.id);
-
-    const accessoriesOk = entry.accessoriesOk === undefined ? true : Boolean(entry.accessoriesOk);
-    const condition = entry.condition ?? 'good';
-    if (!HANDOVER_CONDITIONS.has(condition)) {
-      throw new AppError(400, `Tình trạng bàn giao không hợp lệ cho thiết bị ${item.unitCode}.`);
-    }
-
-    const note = typeof entry.note === 'string' ? entry.note.trim() : '';
-    if (note.length > 240) {
-      throw new AppError(400, `Ghi chú bàn giao cho thiết bị ${item.unitCode} tối đa 240 ký tự.`);
-    }
-    if ((!accessoriesOk || condition === 'minor_wear') && !note) {
-      throw new AppError(400, `Vui lòng ghi rõ tình trạng hoặc phụ kiện trước khi bàn giao thiết bị ${item.unitCode}.`);
-    }
-
-    inspections.push({
-      loanItemId: item.id,
-      unitId: item.unitId,
-      unitCode: item.unitCode,
-      accessoriesOk,
-      condition,
-      note,
-    });
-  }
-
-  if (seen.size !== reservedItems.length) {
+  if (seenIds.size !== reservedItems.length) {
     throw new AppError(400, 'Cần kiểm tra đủ tất cả thiết bị đã giữ chỗ trước khi xác nhận bàn giao.');
   }
 
   return inspections;
+}
+
+function validateSingleReturnItem(raw, allLoanItems, seenIds) {
+  if (!raw || typeof raw !== 'object') {
+    throw new AppError(400, 'Dữ liệu nhận trả không hợp lệ.');
+  }
+
+  const item = findMatchingLoanItem(allLoanItems, raw);
+  if (!item) {
+    throw new AppError(400, 'Không tìm thấy mã thiết bị thuộc phiếu mượn này.');
+  }
+  if (item.status !== 'borrowed') {
+    throw new AppError(409, `Thiết bị ${item.unitCode} đã được xử lý trả trước đó.`);
+  }
+  if (seenIds.has(item.id)) {
+    throw new AppError(400, `Thiết bị ${item.unitCode} bị trùng trong lượt nhận trả.`);
+  }
+  seenIds.add(item.id);
+
+  const accessoriesStatus = raw.accessoriesStatus ?? 'complete';
+  if (!RETURN_ACCESSORIES.has(accessoriesStatus)) {
+    throw new AppError(400, `Trạng thái phụ kiện không hợp lệ cho thiết bị ${item.unitCode}.`);
+  }
+
+  const condition = raw.condition ?? 'good';
+  if (!RETURN_CONDITIONS.has(condition)) {
+    throw new AppError(400, `Tình trạng thiết bị không hợp lệ cho thiết bị ${item.unitCode}.`);
+  }
+
+  const note = normalizeOptionalNote(
+    raw.note,
+    `Ghi chú nhận trả cho thiết bị ${item.unitCode} tối đa ${MAX_NOTE_LENGTH} ký tự.`
+  );
+
+  const issueType = classifyReturnIssue(condition, accessoriesStatus);
+  const needsMaintenance = issueType !== null;
+  if (needsMaintenance && !note) {
+    throw new AppError(
+      400,
+      `Vui lòng mô tả lỗi hỏng hoặc phụ kiện bị thiếu cho thiết bị ${item.unitCode} để chuyển bảo trì.`
+    );
+  }
+
+  return {
+    loanItemId: item.id,
+    unitId: item.unitId,
+    unitCode: item.unitCode,
+    equipmentName: item.equipmentName,
+    accessoriesStatus,
+    condition,
+    note,
+    itemNextStatus: needsMaintenance ? 'returned_maintenance' : 'returned_good',
+    unitNextStatus: needsMaintenance ? 'maintenance' : 'available',
+    issueType,
+  };
 }
 
 export function validateReturnInput(loan, payload = {}) {
@@ -148,69 +221,8 @@ export function validateReturnInput(loan, payload = {}) {
     throw new AppError(400, 'Vui lòng chọn ít nhất một thiết bị để nhận trả.');
   }
 
-  const seen = new Set();
-  const entries = [];
-
-  for (const raw of rawItems) {
-    if (!raw || typeof raw !== 'object') {
-      throw new AppError(400, 'Dữ liệu nhận trả không hợp lệ.');
-    }
-
-    const matchedAny = findMatchingLoanItem(loan.items, raw);
-    if (!matchedAny) {
-      throw new AppError(400, 'Không tìm thấy mã thiết bị thuộc phiếu mượn này.');
-    }
-    if (matchedAny.status !== 'borrowed') {
-      throw new AppError(409, `Thiết bị ${matchedAny.unitCode} đã được xử lý trả trước đó.`);
-    }
-    if (seen.has(matchedAny.id)) {
-      throw new AppError(400, `Thiết bị ${matchedAny.unitCode} bị trùng trong lượt nhận trả.`);
-    }
-    seen.add(matchedAny.id);
-
-    const accessoriesStatus = raw.accessoriesStatus ?? 'complete';
-    if (!RETURN_ACCESSORIES.has(accessoriesStatus)) {
-      throw new AppError(400, `Trạng thái phụ kiện không hợp lệ cho thiết bị ${matchedAny.unitCode}.`);
-    }
-
-    const condition = raw.condition ?? 'good';
-    if (!RETURN_CONDITIONS.has(condition)) {
-      throw new AppError(400, `Tình trạng thiết bị không hợp lệ cho thiết bị ${matchedAny.unitCode}.`);
-    }
-
-    const note = typeof raw.note === 'string' ? raw.note.trim() : '';
-    if (note.length > 240) {
-      throw new AppError(400, `Ghi chú nhận trả cho thiết bị ${matchedAny.unitCode} tối đa 240 ký tự.`);
-    }
-
-    const needsMaintenance = condition === 'damaged' || accessoriesStatus === 'missing';
-    if (needsMaintenance && !note) {
-      throw new AppError(
-        400,
-        `Vui lòng mô tả lỗi hỏng hoặc phụ kiện bị thiếu cho thiết bị ${matchedAny.unitCode} để chuyển bảo trì.`
-      );
-    }
-
-    let issueType = null;
-    if (condition === 'damaged' && accessoriesStatus === 'missing') issueType = 'both';
-    else if (condition === 'damaged') issueType = 'damaged';
-    else if (accessoriesStatus === 'missing') issueType = 'missing_accessories';
-
-    entries.push({
-      loanItemId: matchedAny.id,
-      unitId: matchedAny.unitId,
-      unitCode: matchedAny.unitCode,
-      equipmentName: matchedAny.equipmentName,
-      accessoriesStatus,
-      condition,
-      note,
-      itemNextStatus: needsMaintenance ? 'returned_maintenance' : 'returned_good',
-      unitNextStatus: needsMaintenance ? 'maintenance' : 'available',
-      issueType,
-    });
-  }
-
-  return entries;
+  const seenIds = new Set();
+  return rawItems.map((raw) => validateSingleReturnItem(raw, loan.items, seenIds));
 }
 
 export function validateExtensionRequest(loan, reason, user, now) {
@@ -220,32 +232,25 @@ export function validateExtensionRequest(loan, reason, user, now) {
   if (unreturnedCount === 0 || !loan.dueAt) {
     throw new AppError(409, 'Chỉ có thể xin gia hạn đối với phiếu đang mượn và còn thiết bị chưa trả.');
   }
-
   if (now.getTime() >= Date.parse(loan.dueAt)) {
     throw new AppError(409, 'Phiếu đã đến hoặc quá hạn trả nên không thể gửi yêu cầu gia hạn.');
   }
-
   if (loan.extensions.some((ext) => ext.status === 'approved')) {
     throw new AppError(409, 'Mỗi phiếu chỉ được gia hạn tối đa một lần.');
   }
-
   if (loan.extensions.some((ext) => ext.status === 'pending')) {
     throw new AppError(409, 'Phiếu đang có một yêu cầu gia hạn chờ thủ kho xử lý.');
   }
-
-  if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 240) {
-    throw new AppError(400, 'Vui lòng nhập lý do gia hạn từ 1 đến 240 ký tự.');
+  if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > MAX_NOTE_LENGTH) {
+    throw new AppError(400, `Vui lòng nhập lý do gia hạn từ 1 đến ${MAX_NOTE_LENGTH} ký tự.`);
   }
 
   const categories = loanCategories(loan);
-  const extraDays = calculateLoanDurationDays(categories);
-  const proposedDueAt = calculateDueDate(categories, new Date(loan.dueAt));
-
   return {
     reason: reason.trim(),
-    extraDays,
+    extraDays: calculateLoanDurationDays(categories),
     previousDueAt: loan.dueAt,
-    proposedDueAt,
+    proposedDueAt: calculateDueDate(categories, new Date(loan.dueAt)),
   };
 }
 
@@ -253,11 +258,9 @@ export function validateExtensionReview(loan, extension, decision, reviewNote, u
   if (user.role !== 'staff') {
     throw new AppError(403, 'Chỉ thủ kho có quyền duyệt hoặc từ chối yêu cầu gia hạn.');
   }
-
   if (!extension) {
     throw new AppError(404, 'Không tìm thấy yêu cầu gia hạn.');
   }
-
   if (extension.status !== 'pending') {
     throw new AppError(409, 'Yêu cầu gia hạn này đã được xử lý trước đó.');
   }
@@ -268,19 +271,17 @@ export function validateExtensionReview(loan, extension, decision, reviewNote, u
   if (unreturnedCount === 0) {
     throw new AppError(409, 'Phiếu không còn ở trạng thái đang mượn để duyệt gia hạn.');
   }
-
   if (!['approve', 'reject'].includes(decision)) {
     throw new AppError(400, 'Quyết định xử lý gia hạn phải là approve hoặc reject.');
   }
-
   if (decision === 'approve' && loan.extensions.some((ext) => ext.status === 'approved')) {
     throw new AppError(409, 'Phiếu này đã được gia hạn trước đó.');
   }
 
-  const normalizedNote = typeof reviewNote === 'string' ? reviewNote.trim() : '';
-  if (normalizedNote.length > 240) {
-    throw new AppError(400, 'Ghi chú xử lý gia hạn tối đa 240 ký tự.');
-  }
+  const normalizedNote = normalizeOptionalNote(
+    reviewNote,
+    `Ghi chú xử lý gia hạn tối đa ${MAX_NOTE_LENGTH} ký tự.`
+  );
 
   return {
     status: decision === 'approve' ? 'approved' : 'rejected',
@@ -300,16 +301,15 @@ export function summarizeLoan(loan, now) {
   const extensionCountApproved = loan.extensions.filter((ext) => ext.status === 'approved').length;
   const pendingExtension = loan.extensions.find((ext) => ext.status === 'pending') ?? null;
   const latestExtension = loan.extensions.at(-1) ?? null;
-  const isOverdue =
-    loan.status === 'borrowed' &&
-    unreturnedUnits > 0 &&
-    Boolean(loan.dueAt) &&
-    Date.parse(loan.dueAt) < now.getTime();
+
+  const dueMs = loan.dueAt ? Date.parse(loan.dueAt) : null;
+  const nowMs = now.getTime();
+  const isOverdue = loan.status === 'borrowed' && unreturnedUnits > 0 && dueMs !== null && dueMs < nowMs;
   const canRequestExtension =
     loan.status === 'borrowed' &&
     unreturnedUnits > 0 &&
-    Boolean(loan.dueAt) &&
-    now.getTime() < Date.parse(loan.dueAt) &&
+    dueMs !== null &&
+    nowMs < dueMs &&
     extensionCountApproved === 0 &&
     !pendingExtension;
 

@@ -50,12 +50,12 @@ Nhóm mở rộng bộ khung thành hệ thống quản lý kho theo từng thi�
 
 ## Vũ — Thông báo, báo cáo và giao diện dùng chung
 
-- [ ] **Mở rộng Observer.** Tạo thông báo khi phiếu được duyệt, bị từ chối, đã bàn giao, có kết quả gia hạn, nhận trả hoặc quá hạn. Từ thông báo, người dùng mở được phiếu tương ứng.
-- [ ] **Tự động nhắc hạn.** Nhắc trước hạn 24 giờ và khi quá hạn. Lưu dấu từng loại nhắc để chạy kiểm tra nhiều lần chỉ gửi một lần cho cùng phiếu và cùng hạn trả.
-- [ ] **Hoàn thiện hộp thông báo.** Hiển thị số chưa đọc, lọc thông báo chưa đọc, đánh dấu từng mục hoặc tất cả là đã đọc.
-- [ ] **Làm dashboard theo vai trò.** Sinh viên thấy thiết bị đang mượn và hạn sắp tới. Thủ kho thấy số phiếu cần duyệt, số phiếu quá hạn và thiết bị đang bảo trì.
-- [ ] **Làm báo cáo.** Lọc theo khoảng thời gian và nhóm thiết bị. Thống kê lượt mượn, thiết bị được mượn nhiều và số phiếu quá hạn. Xuất kết quả theo bộ lọc ra CSV.
-- [ ] **Chuẩn hóa giao diện dùng chung.** Xây dựng nút, bảng, bộ lọc, badge trạng thái, thông báo lỗi và bố cục mobile theo design system hiện tại để các thành viên dùng trong màn hình của mình.
+- [x] **Mở rộng Observer.** Tạo thông báo khi phiếu được duyệt, bị từ chối, đã bàn giao, có kết quả gia hạn, nhận trả hoặc quá hạn. Từ thông báo, người dùng mở được phiếu tương ứng.
+- [x] **Tự động nhắc hạn.** Nhắc trước hạn 24 giờ và khi quá hạn. Lưu dấu từng loại nhắc để chạy kiểm tra nhiều lần chỉ gửi một lần cho cùng phiếu và cùng hạn trả.
+- [x] **Hoàn thiện hộp thông báo.** Hiển thị số chưa đọc, lọc thông báo chưa đọc, đánh dấu từng mục hoặc tất cả là đã đọc.
+- [x] **Làm dashboard theo vai trò.** Sinh viên thấy thiết bị đang mượn và hạn sắp tới. Thủ kho thấy số phiếu cần duyệt, số phiếu quá hạn và thiết bị đang bảo trì.
+- [x] **Làm báo cáo.** Lọc theo khoảng thời gian và nhóm thiết bị. Thống kê lượt mượn, thiết bị được mượn nhiều và số phiếu quá hạn. Xuất kết quả theo bộ lọc ra CSV.
+- [x] **Chuẩn hóa giao diện dùng chung.** Xây dựng nút, bảng, bộ lọc, badge trạng thái, thông báo lỗi và bố cục mobile theo design system hiện tại để các thành viên dùng trong màn hình của mình.
 
 **Tiêu chí nghiệm thu.** Chạy kiểm tra quá hạn hai lần liên tiếp chỉ tạo một thông báo. Báo cáo trên màn hình và tệp CSV áp dụng cùng bộ lọc và cho cùng số liệu.
 

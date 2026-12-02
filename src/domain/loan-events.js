@@ -15,12 +15,16 @@ function loanTitle(loan) {
     .join(', ');
 }
 
+export function reminderEventKey(type, dueAt) {
+  return dueAt ? `${type}:${dueAt}` : type;
+}
+
 /**
  * Factory Method - Khởi tạo nội dung thông báo phù hợp theo từng loại sự kiện nghiệp vụ.
  */
 export class NotificationFactory {
   static create(event, staffId = 'demo-staff') {
-    const { type, loan, extension, returnedItems } = event;
+    const { type, loan, extension, returnedItems, reason } = event;
     const name = loanTitle(loan);
 
     switch (type) {
@@ -31,13 +35,15 @@ export class NotificationFactory {
           title: 'Phiếu đã được duyệt',
           message: `Phiếu #${loan.id} (${name}) đã được giữ chỗ. Bạn có thể đến kho để nhận thiết bị.`,
         };
-      case 'rejected':
+      case 'rejected': {
+        const suffix = reason ? ` Lý do: ${reason}` : '';
         return {
           userId: loan.borrowerId,
           eventKey: 'rejected',
           title: 'Phiếu bị từ chối',
-          message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.`,
+          message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.${suffix}`,
         };
+      }
       case 'cancelled':
         return {
           userId: loan.borrowerId,
@@ -82,10 +88,17 @@ export class NotificationFactory {
           message: `Phiếu #${loan.id} (${name}) đã hoàn tất nhận trả.${suffix}`,
         };
       }
+      case 'due_soon':
+        return {
+          userId: loan.borrowerId,
+          eventKey: reminderEventKey('due_soon', loan.dueAt),
+          title: 'Thiết bị sắp đến hạn trả',
+          message: `Phiếu #${loan.id} (${name}) sẽ đến hạn trả vào ${formatDue(loan.dueAt)} (trong vòng 24 giờ). Vui lòng chuẩn bị hoàn trả đúng hạn.`,
+        };
       case 'overdue':
         return {
           userId: loan.borrowerId,
-          eventKey: 'overdue',
+          eventKey: reminderEventKey('overdue', loan.dueAt),
           title: 'Thiết bị đã quá hạn',
           message: `Phiếu #${loan.id} (${name}) đã quá hạn trả (${formatDue(loan.dueAt)}). Vui lòng liên hệ kho thiết bị.`,
         };
@@ -118,12 +131,26 @@ export class NotificationFactory {
   }
 }
 
+export function buildNotification(event, repository) {
+  const staffId = repository?.getDemoUser?.('staff')?.id ?? 'demo-staff';
+  return NotificationFactory.create(event, staffId);
+}
+
+async function notifySingleObserver(observer, event) {
+  if (typeof observer === 'function') {
+    await observer(event);
+  } else if (observer && typeof observer.update === 'function') {
+    await observer.update(event);
+  }
+}
+
 /**
  * Observer Pattern - Subject quản lý danh sách Observer và phát sự kiện nghiệp vụ.
- * Hỗ trợ cả Observer đồng bộ (SQLite) và bất đồng bộ (MongoDB).
+ * Hỗ trợ đăng ký toàn cục (subscribe), đăng ký theo loại sự kiện (on) và cả Observer đồng bộ/bất đồng bộ.
  */
 export class LoanEvents {
   #observers = new Set();
+  #typedObservers = new Map();
 
   subscribe(observer) {
     this.#observers.add(observer);
@@ -134,17 +161,29 @@ export class LoanEvents {
     this.#observers.delete(observer);
   }
 
+  on(type, observer) {
+    const handlers = this.#typedObservers.get(type) ?? new Set();
+    handlers.add(observer);
+    this.#typedObservers.set(type, handlers);
+    return () => handlers.delete(observer);
+  }
+
   async publish(event) {
     for (const observer of this.#observers) {
-      if (typeof observer === 'function') await observer(event);
-      else if (observer && typeof observer.update === 'function') await observer.update(event);
+      await notifySingleObserver(observer, event);
+    }
+    const typed = this.#typedObservers.get(event.type);
+    if (typed) {
+      for (const observer of typed) {
+        await notifySingleObserver(observer, event);
+      }
     }
   }
 }
 
 /**
  * Observer Pattern - Concrete Observer lắng nghe sự kiện phiếu mượn và ghi thông báo.
- * Chạy đồng bộ với SqliteRepository và trả Promise với MongoLoanRepository.
+ * Chạy đồng bộ với SqliteRepository (trong seedDatabase) và trả Promise với MongoLoanRepository.
  */
 export class NotificationObserver {
   #repository;
