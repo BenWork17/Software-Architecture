@@ -24,6 +24,73 @@ function tableColumns(database, tableName) {
   return new Set(database.prepare(`PRAGMA table_info(${tableName})`).all().map((column) => column.name));
 }
 
+export function stageChuongLoanTables(database) {
+  if (!tableColumns(database, 'loan_items').has('quantity')) return false;
+
+  database.exec(`
+    ALTER TABLE loan_items RENAME TO previous_loan_lines;
+    ALTER TABLE equipment_units RENAME TO previous_equipment_units;
+    ALTER TABLE loans ADD COLUMN equipment_id TEXT REFERENCES equipment(id);
+    UPDATE loans SET equipment_id = (
+      SELECT equipment_id FROM previous_loan_lines WHERE loan_id = loans.id ORDER BY equipment_id LIMIT 1
+    );
+  `);
+  return true;
+}
+
+export function importChuongLoanTables(database) {
+  migrateLoansColumns(database);
+  database.prepare(`
+    INSERT INTO equipment_units (code, equipment_id, status, updated_at)
+    SELECT eu.code, eu.equipment_id,
+           CASE l.status WHEN 'approved' THEN 'reserved' WHEN 'borrowed' THEN 'borrowed' ELSE 'available' END,
+           COALESCE(l.updated_at, ?)
+    FROM previous_equipment_units eu
+    LEFT JOIN loan_allocations a ON a.unit_code = eu.code AND a.released_at IS NULL
+    LEFT JOIN loans l ON l.id = a.loan_id
+  `).run(new Date().toISOString());
+
+  database.exec(`
+    INSERT INTO loan_lines (loan_id, equipment_id, quantity)
+    SELECT loan_id, equipment_id, quantity FROM previous_loan_lines ORDER BY loan_id, equipment_id;
+
+    UPDATE loans SET handed_over_at = (
+      SELECT MIN(occurred_at) FROM loan_history WHERE loan_id = loans.id AND action = 'handover'
+    ) WHERE status IN ('borrowed', 'returned');
+
+    INSERT INTO loan_items (loan_id, equipment_id, unit_id, status, returned_at, handed_over_at)
+    SELECT a.loan_id, a.equipment_id, eu.id,
+           CASE
+             WHEN a.released_at IS NOT NULL AND l.status = 'returned' THEN 'returned_good'
+             WHEN a.released_at IS NOT NULL THEN 'released'
+             WHEN l.status = 'borrowed' THEN 'borrowed'
+             ELSE 'reserved'
+           END,
+           CASE WHEN l.status = 'returned' THEN a.released_at END,
+           l.handed_over_at
+    FROM loan_allocations a
+    JOIN equipment_units eu ON eu.code = a.unit_code
+    JOIN loans l ON l.id = a.loan_id;
+
+    DROP TABLE loan_allocations;
+    DROP TABLE previous_loan_lines;
+    DROP TABLE previous_equipment_units;
+  `);
+}
+
+export function backfillLoanHistory(database) {
+  database.exec(`
+    INSERT INTO loan_history (loan_id, actor_id, action, to_status, occurred_at)
+    SELECT l.id, l.borrower_id, 'request', 'pending', l.created_at FROM loans l
+    WHERE NOT EXISTS (SELECT 1 FROM loan_history h WHERE h.loan_id = l.id AND h.action = 'request');
+
+    INSERT INTO loan_history (loan_id, action, to_status, note, occurred_at)
+    SELECT l.id, 'migration', l.status, 'Trạng thái ghi nhận khi nâng cấp dữ liệu.', l.updated_at
+    FROM loans l WHERE l.status <> 'pending'
+      AND NOT EXISTS (SELECT 1 FROM loan_history h WHERE h.loan_id = l.id AND h.action <> 'request');
+  `);
+}
+
 function migrateLoansColumns(database) {
   const columns = tableColumns(database, 'loans');
   if (!columns.has('original_due_at')) database.exec('ALTER TABLE loans ADD COLUMN original_due_at TEXT');
@@ -138,6 +205,7 @@ function backfillLoanLinesAndItems(database) {
     const lines = findLines.all(loan.id);
     for (const line of lines) {
       const units = findAvailable.all(line.equipment_id, line.quantity);
+      if (units.length !== line.quantity) throw new Error(`Không đủ thiết bị để nâng cấp phiếu #${loan.id}.`);
       for (const unit of units) {
         if (loan.status === 'approved') {
           updateUnitStatus.run('reserved', loan.updated_at, unit.id);
@@ -161,12 +229,11 @@ function backfillLoanLinesAndItems(database) {
   `);
 }
 
-export function migrateDatabase(database, repository) {
+export function migrateDatabase(database) {
   const now = new Date().toISOString();
-  repository.transaction(() => {
-    migrateLoansColumns(database);
-    migrateNotificationsEventKey(database);
-    backfillEquipmentUnits(database, now);
-    backfillLoanLinesAndItems(database);
-  });
+  migrateLoansColumns(database);
+  migrateNotificationsEventKey(database);
+  backfillEquipmentUnits(database, now);
+  backfillLoanLinesAndItems(database);
+  backfillLoanHistory(database);
 }

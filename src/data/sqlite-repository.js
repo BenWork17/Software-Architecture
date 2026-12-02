@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { migrateDatabase } from './migrations.js';
+import { importChuongLoanTables, migrateDatabase, stageChuongLoanTables } from './migrations.js';
 import { seedDatabase } from './seed.js';
 
 const equipmentQuery = `
@@ -24,12 +24,17 @@ const loanQuery = `
 
 export class SqliteRepository {
   #database;
+  #txQueue = Promise.resolve();
 
   constructor(filename) {
     this.#database = new DatabaseSync(filename);
     this.#database.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
-    this.#database.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-    migrateDatabase(this.#database, this);
+    this.transaction(() => {
+      const hasPreviousTables = stageChuongLoanTables(this.#database);
+      this.#database.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+      if (hasPreviousTables) importChuongLoanTables(this.#database);
+      migrateDatabase(this.#database);
+    });
     seedDatabase(this.#database, this);
   }
 
@@ -37,10 +42,42 @@ export class SqliteRepository {
     this.#database.close();
   }
 
+  #runAsyncTransaction(work) {
+    const run = async () => {
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await work();
+        this.#database.exec('COMMIT');
+        return result;
+      } catch (error) {
+        this.#database.exec('ROLLBACK');
+        throw error;
+      }
+    };
+    const next = this.#txQueue.then(run, run);
+    this.#txQueue = next.catch(() => {});
+    return next;
+  }
+
   transaction(work) {
+    if (work.constructor?.name === 'AsyncFunction') {
+      return this.#runAsyncTransaction(work);
+    }
     this.#database.exec('BEGIN IMMEDIATE');
     try {
       const result = work();
+      if (result && typeof result.then === 'function') {
+        return result.then(
+          (value) => {
+            this.#database.exec('COMMIT');
+            return value;
+          },
+          (error) => {
+            this.#database.exec('ROLLBACK');
+            throw error;
+          }
+        );
+      }
       this.#database.exec('COMMIT');
       return result;
     } catch (error) {
@@ -51,6 +88,19 @@ export class SqliteRepository {
 
   getDemoUser(role) {
     return this.#database.prepare('SELECT id, name, role FROM users WHERE id = ?').get(`demo-${role}`);
+  }
+
+  /**
+   * Bản sao danh tính từ MongoDB (nguồn chính của tài khoản) để các bảng phiếu giữ khóa ngoại
+   * và lịch sử phiếu vẫn hiện tên người dùng kể cả khi tài khoản bị khóa.
+   * Bảng users của SQLite chỉ có student/staff nên quản trị viên được lưu như staff.
+   */
+  upsertUser({ id, name, role }) {
+    const sqliteRole = role === 'student' ? 'student' : 'staff';
+    this.#database.prepare(`
+      INSERT INTO users (id, name, role) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role
+    `).run(id, name, sqliteRole);
   }
 
   listEquipment() {
@@ -155,7 +205,7 @@ export class SqliteRepository {
 
   listLoans(user) {
     const order = 'ORDER BY l.created_at DESC, l.id DESC';
-    const rows = user.role === 'staff'
+    const rows = ['staff', 'admin'].includes(user.role)
       ? this.#database.prepare(`${loanQuery} ${order}`).all()
       : this.#database.prepare(`${loanQuery} WHERE l.borrower_id = ? ${order}`).all(user.id);
     return this.#hydrateLoans(rows);
@@ -201,6 +251,36 @@ export class SqliteRepository {
       if (updated !== 1) throw new Error(`Không thể giữ chỗ thiết bị #${unitId}.`);
       insertItem.run(loanId, equipmentId, unitId);
     }
+  }
+
+  releaseReservedUnits(loanId, updatedAt) {
+    const units = this.#database.prepare(`
+      UPDATE equipment_units SET status = 'available', updated_at = ?
+      WHERE status = 'reserved' AND id IN (
+        SELECT unit_id FROM loan_items WHERE loan_id = ? AND status = 'reserved'
+      )
+    `).run(updatedAt, loanId).changes;
+    const items = this.#database.prepare(`
+      UPDATE loan_items SET status = 'released' WHERE loan_id = ? AND status = 'reserved'
+    `).run(loanId).changes;
+    if (units !== items) throw new Error(`Không thể giải phóng đầy đủ thiết bị của phiếu #${loanId}.`);
+  }
+
+  addLoanHistory({ id, actorId, action, fromStatus = null, toStatus, note = null, occurredAt }) {
+    this.#database.prepare(`
+      INSERT INTO loan_history (loan_id, actor_id, action, from_status, to_status, note, occurred_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, actorId, action, fromStatus, toStatus, note, occurredAt);
+  }
+
+  listLoanHistory(id) {
+    return this.#database.prepare(`
+      SELECT h.id, h.actor_id AS actorId, u.name AS actorName, h.action,
+             h.from_status AS fromStatus, h.to_status AS toStatus, h.note, h.occurred_at AS occurredAt
+      FROM loan_history h
+      LEFT JOIN users u ON u.id = h.actor_id
+      WHERE h.loan_id = ? ORDER BY h.id DESC
+    `).all(id);
   }
 
   updateLoan(id, status, updatedAt, dueAt) {

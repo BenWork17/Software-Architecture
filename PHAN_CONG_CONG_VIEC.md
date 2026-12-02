@@ -28,12 +28,12 @@ Nhóm mở rộng bộ khung thành hệ thống quản lý kho theo từng thi�
 
 ## Chương — Yêu cầu mượn, duyệt phiếu và giữ chỗ
 
-- [ ] **Tạo phiếu mượn nhiều thiết bị.** Sinh viên chọn loại, số lượng và nhập mục đích. Phiếu hiển thị từng dòng thiết bị để sinh viên kiểm tra trước khi gửi.
-- [ ] **Làm màn hình xử lý phiếu.** Thủ kho lọc theo trạng thái, tìm theo người mượn hoặc mã thiết bị và mở chi tiết từng phiếu.
-- [ ] **Duyệt và phân bổ thiết bị.** Gán đúng số lượng mã thiết bị vật lý cho từng dòng và giữ chỗ trong cùng giao dịch SQLite. Nếu một dòng thiếu thiết bị, trả lỗi nêu rõ dòng đó và giữ nguyên toàn bộ phiếu.
-- [ ] **Từ chối và hủy phiếu.** Thủ kho nhập lý do khi từ chối. Sinh viên hủy được phiếu đang chờ duyệt. Thủ kho có thể hủy phiếu đã duyệt, chưa bàn giao và giải phóng toàn bộ thiết bị giữ chỗ.
-- [ ] **Mở rộng pattern State.** Quản lý các chuyển trạng thái từ chờ duyệt đến hoàn tất. Thống nhất cách gọi thao tác chuyển trạng thái với Bảo cho luồng bàn giao và nhận trả.
-- [ ] **Ghi lịch sử xử lý.** Lưu người thao tác, thời điểm, trạng thái trước và sau, lý do hoặc ghi chú. Hiển thị lịch sử trên trang chi tiết phiếu.
+- [x] **Tạo phiếu mượn nhiều thiết bị.** Sinh viên chọn loại, số lượng và nhập mục đích. Phiếu hiển thị từng dòng thiết bị để sinh viên kiểm tra trước khi gửi.
+- [x] **Làm màn hình xử lý phiếu.** Thủ kho lọc theo trạng thái, tìm theo người mượn hoặc mã thiết bị và mở chi tiết từng phiếu.
+- [x] **Duyệt và phân bổ thiết bị.** Gán đúng số lượng mã thiết bị vật lý cho từng dòng và giữ chỗ trong cùng giao dịch SQLite. Nếu một dòng thiếu thiết bị, trả lỗi nêu rõ dòng đó và giữ nguyên toàn bộ phiếu.
+- [x] **Từ chối và hủy phiếu.** Thủ kho nhập lý do khi từ chối. Sinh viên hủy được phiếu đang chờ duyệt. Thủ kho có thể hủy phiếu đã duyệt, chưa bàn giao và giải phóng toàn bộ thiết bị giữ chỗ.
+- [x] **Mở rộng pattern State.** Quản lý các chuyển trạng thái từ chờ duyệt đến hoàn tất. Hợp đồng bàn giao và nhận trả cho Bảo được ghi trong [đặc tả API](SPEC.md#5-api).
+- [x] **Ghi lịch sử xử lý.** Lưu người thao tác, thời điểm, trạng thái trước và sau, lý do hoặc ghi chú. Hiển thị lịch sử trên trang chi tiết phiếu.
 
 **Tiêu chí nghiệm thu.** Khi hai nhân viên duyệt hai phiếu cùng tranh một chiếc cuối, chỉ một phiếu được duyệt. Chiếc đó thuộc phiếu đã duyệt và phiếu còn lại vẫn chờ.
 

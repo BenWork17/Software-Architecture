@@ -24,6 +24,7 @@ import {
   PendingState,
   RejectedState,
   ReturnedState,
+  availableLoanActions,
   createLoanState,
   transitionLoanState,
 } from './loan-state.js';
@@ -46,6 +47,7 @@ export {
   ReturnedState,
   ShortLoanStrategy,
   StandardLoanStrategy,
+  availableLoanActions,
   calculateDueDate,
   calculateLoanDurationDays,
   createLoanState,

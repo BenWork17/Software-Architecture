@@ -1,71 +1,55 @@
 import { AppError } from './errors.js';
 
-const ACTION_ROLES = {
-  approve: 'staff',
-  reject: 'staff',
-  handover: 'staff',
-  return: 'staff',
-  cancel: 'student',
-  requestExtension: 'student',
-  reviewExtension: 'staff',
-};
-
-function assertActionRole(action, loan, user) {
-  if (ACTION_ROLES[action] !== user.role || (user.role === 'student' && loan.borrowerId !== user.id)) {
-    throw new AppError(403, 'Bạn không có quyền thực hiện thao tác này.');
-  }
+function assertRole(expectedRole, loan, user, message = 'Bạn không có quyền thực hiện thao tác này.') {
+  const allowed = expectedRole === user.role && (expectedRole !== 'student' || loan.borrowerId === user.id);
+  if (!allowed) throw new AppError(403, message);
 }
 
 /**
  * State Pattern - Abstract State cho vòng đời của một phiếu mượn.
- * Mặc định từ chối mọi thao tác không hợp lệ ở trạng thái hiện tại.
+ * Mặc định từ chối mọi thao tác không hợp lệ ở trạng thái hiện tại bằng lỗi 409.
  */
 export class LoanState {
   constructor(name) {
     this.name = name;
   }
 
-  #denyTransition(action, loan, user, message = 'Phiếu đã đổi trạng thái hoặc không hỗ trợ thao tác này.') {
-    assertActionRole(action, loan, user);
+  availableActions(_loan, _user) {
+    return [];
+  }
+
+  #denyTransition(message = 'Phiếu đã đổi trạng thái hoặc không hỗ trợ thao tác này.') {
     throw new AppError(409, message);
   }
 
-  approve(loan, user) {
-    return this.#denyTransition('approve', loan, user);
+  approve(_loan, _user) {
+    return this.#denyTransition();
   }
 
-  reject(loan, user) {
-    return this.#denyTransition('reject', loan, user);
+  reject(_loan, _user) {
+    return this.#denyTransition();
   }
 
-  cancel(loan, user) {
-    return this.#denyTransition('cancel', loan, user);
+  cancel(_loan, _user) {
+    return this.#denyTransition();
   }
 
-  handover(loan, user) {
-    return this.#denyTransition('handover', loan, user);
+  handover(_loan, _user) {
+    return this.#denyTransition();
   }
 
-  returnItems(loan, user) {
-    return this.#denyTransition('return', loan, user);
+  returnItems(_loan, _user) {
+    return this.#denyTransition();
   }
 
   requestExtension(loan, user) {
-    return this.#denyTransition(
-      'requestExtension',
-      loan,
-      user,
-      'Chỉ có thể xin gia hạn đối với phiếu đang mượn và còn thiết bị chưa trả.'
-    );
+    assertRole('student', loan, user, 'Chỉ sinh viên mượn phiếu này mới có thể gửi yêu cầu gia hạn.');
+    return this.#denyTransition('Chỉ có thể xin gia hạn đối với phiếu đang mượn và còn thiết bị chưa trả.');
   }
 
   reviewExtension(loan, user) {
-    return this.#denyTransition(
-      'reviewExtension',
-      loan,
-      user,
-      'Phiếu không còn ở trạng thái đang mượn để duyệt gia hạn.'
-    );
+    assertRole('staff', loan, user, 'Chỉ thủ kho có quyền duyệt hoặc từ chối yêu cầu gia hạn.');
+    return this.#denyTransition('Phiếu không còn ở trạng thái đang mượn để duyệt gia hạn.');
   }
 }
 
@@ -74,18 +58,24 @@ export class PendingState extends LoanState {
     super('pending');
   }
 
+  availableActions(loan, user) {
+    if (user.role === 'staff') return ['approve', 'reject'];
+    if (user.role === 'student' && loan.borrowerId === user.id) return ['cancel'];
+    return [];
+  }
+
   approve(loan, user) {
-    assertActionRole('approve', loan, user);
+    assertRole('staff', loan, user);
     return 'approved';
   }
 
   reject(loan, user) {
-    assertActionRole('reject', loan, user);
+    assertRole('staff', loan, user);
     return 'rejected';
   }
 
   cancel(loan, user) {
-    assertActionRole('cancel', loan, user);
+    assertRole('student', loan, user);
     return 'cancelled';
   }
 }
@@ -95,9 +85,18 @@ export class ApprovedState extends LoanState {
     super('approved');
   }
 
+  availableActions(_loan, user) {
+    return user.role === 'staff' ? ['handover', 'cancel'] : [];
+  }
+
   handover(loan, user) {
-    assertActionRole('handover', loan, user);
+    assertRole('staff', loan, user);
     return 'borrowed';
+  }
+
+  cancel(loan, user) {
+    assertRole('staff', loan, user);
+    return 'cancelled';
   }
 }
 
@@ -106,18 +105,22 @@ export class BorrowedState extends LoanState {
     super('borrowed');
   }
 
+  availableActions(_loan, user) {
+    return user.role === 'staff' ? ['return'] : [];
+  }
+
   returnItems(loan, user) {
-    assertActionRole('return', loan, user);
+    assertRole('staff', loan, user);
     return 'returned';
   }
 
   requestExtension(loan, user) {
-    assertActionRole('requestExtension', loan, user);
+    assertRole('student', loan, user, 'Chỉ sinh viên mượn phiếu này mới có thể gửi yêu cầu gia hạn.');
     return 'borrowed';
   }
 
   reviewExtension(loan, user) {
-    assertActionRole('reviewExtension', loan, user);
+    assertRole('staff', loan, user, 'Chỉ thủ kho có quyền duyệt hoặc từ chối yêu cầu gia hạn.');
     return 'borrowed';
   }
 }
@@ -175,6 +178,10 @@ const ACTION_METHODS = {
   handover: 'handover',
   return: 'returnItems',
 };
+
+export function availableLoanActions(loan, user) {
+  return LoanStateFactory.create(loan.status).availableActions(loan, user);
+}
 
 export function transitionLoanState(loan, action, user) {
   if (typeof action !== 'string' || !Object.hasOwn(ACTION_METHODS, action)) {

@@ -38,6 +38,13 @@ export class NotificationFactory {
           title: 'Phiếu bị từ chối',
           message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.`,
         };
+      case 'cancelled':
+        return {
+          userId: loan.borrowerId,
+          eventKey: 'cancelled',
+          title: 'Phiếu mượn đã được hủy',
+          message: `Thủ kho đã hủy phiếu #${loan.id} (${name}).`,
+        };
       case 'borrowed':
         return {
           userId: loan.borrowerId,
@@ -113,6 +120,7 @@ export class NotificationFactory {
 
 /**
  * Observer Pattern - Subject quản lý danh sách Observer và phát sự kiện nghiệp vụ.
+ * Hỗ trợ cả Observer đồng bộ (SQLite) và bất đồng bộ (MongoDB).
  */
 export class LoanEvents {
   #observers = new Set();
@@ -126,16 +134,17 @@ export class LoanEvents {
     this.#observers.delete(observer);
   }
 
-  publish(event) {
+  async publish(event) {
     for (const observer of this.#observers) {
-      if (typeof observer === 'function') observer(event);
-      else if (observer && typeof observer.update === 'function') observer.update(event);
+      if (typeof observer === 'function') await observer(event);
+      else if (observer && typeof observer.update === 'function') await observer.update(event);
     }
   }
 }
 
 /**
  * Observer Pattern - Concrete Observer lắng nghe sự kiện phiếu mượn và ghi thông báo.
+ * Chạy đồng bộ với SqliteRepository và trả Promise với MongoLoanRepository.
  */
 export class NotificationObserver {
   #repository;
@@ -145,18 +154,26 @@ export class NotificationObserver {
   }
 
   update(event) {
-    const staffId = this.#repository.getDemoUser('staff')?.id ?? 'demo-staff';
-    const notice = NotificationFactory.create(event, staffId);
-    if (!notice) return false;
-    return this.#repository.addNotification({
-      userId: notice.userId,
-      loanId: event.loan.id,
-      type: event.type,
-      eventKey: notice.eventKey,
-      title: notice.title,
-      message: notice.message,
-      createdAt: event.occurredAt,
-    });
+    const maybeStaff = this.#repository.getDemoUser('staff');
+    const persist = (staffUser) => {
+      const staffId = staffUser?.id ?? 'demo-staff';
+      const notice = NotificationFactory.create(event, staffId);
+      if (!notice) return false;
+      return this.#repository.addNotification({
+        userId: notice.userId,
+        loanId: event.loan.id,
+        type: event.type,
+        eventKey: notice.eventKey,
+        title: notice.title,
+        message: notice.message,
+        createdAt: event.occurredAt,
+      });
+    };
+
+    if (maybeStaff && typeof maybeStaff.then === 'function') {
+      return maybeStaff.then(persist);
+    }
+    return persist(maybeStaff);
   }
 }
 
