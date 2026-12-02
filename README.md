@@ -1,14 +1,20 @@
 # Kho Thiết Bị
 
-Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu phân hệ bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md) và [tài liệu phân hệ thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md) để đọc quy tắc nghiệp vụ, lược đồ dữ liệu và hợp đồng API.
+Đồ án quản lý mượn và trả thiết bị của khoa. Xem [đặc tả bộ khung](SPEC.md), [phân công công việc](PHAN_CONG_CONG_VIEC.md), [tài liệu bàn giao, gia hạn và nhận trả](docs/BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md), [tài liệu tài khoản và phân quyền](docs/MINH_TAI_KHOAN_PHAN_QUYEN.md) và [tài liệu thông báo, báo cáo và UI dùng chung](docs/VU_THONG_BAO_BAO_CAO_UI.md).
 
 ## Chạy trên máy
 
-Yêu cầu Node.js từ 22.13 trở lên. Dự án dùng các module có sẵn của Node.js và không cần cài gói npm.
+Yêu cầu Node.js từ 22.13 trở lên và một kết nối MongoDB. Cài gói npm và tạo tệp cấu hình.
+
+```powershell
+npm.cmd ci
+Copy-Item .env.example .env
+```
+
+Điền `MONGODB_URI` trong `.env`, rồi khởi động máy chủ.
 
 ```powershell
 npm.cmd start
-npm.cmd test
 ```
 
 Mở [Kho Thiết Bị](http://127.0.0.1:4173). Dữ liệu mẫu được tạo khi khởi động lần đầu. SQLite lưu dữ liệu vào `data/equipment.sqlite`. Dùng `npm.cmd run dev` nếu muốn tự khởi động lại máy chủ khi sửa mã nguồn.
@@ -17,13 +23,15 @@ Có thể đặt biến môi trường `PORT` và `EQUIPMENT_DB_PATH` trước k
 
 ## Demo trên giao diện
 
-1. Ở vai trò **Sinh viên**, chọn một thiết bị còn sẵn và gửi yêu cầu mượn.
-2. Mở mục tài khoản ở góc phải và chọn **Nhân viên**.
-3. Mở **Phiếu mượn**, duyệt phiếu mới, bàn giao và xác nhận nhận trả. Tồn khả dụng giảm khi duyệt và tăng khi nhận trả.
+1. Đăng nhập `sv01` với mật khẩu `student123`. Mở **Phiếu mượn → Tạo phiếu mượn** hoặc bấm **Yêu cầu mượn** trên một thẻ thiết bị. Thêm các dòng cần mượn, chọn số lượng và gửi phiếu.
+2. Đăng xuất từ mục tài khoản ở góc phải, rồi đăng nhập `thukho` với mật khẩu `staff123`.
+3. Mở **Phiếu mượn** và tìm theo người mượn hoặc mã thiết bị. Duyệt phiếu, mở **Chi tiết** để xem các mã đã giữ, sau đó bàn giao và xác nhận nhận trả.
 4. Bấm **Kiểm tra quá hạn** để xử lý phiếu quá hạn đã có trong dữ liệu mẫu.
-5. Chuyển về **Sinh viên**, mở **Thông báo** và đánh dấu đã đọc.
+5. Đăng xuất và đăng nhập lại bằng `sv01`. Mở **Thông báo** và đánh dấu đã đọc.
 
-Ứng dụng chạy trên localhost và chuyển vai trò bằng tài khoản mẫu. Vai trò do trình duyệt gửi để trình diễn, nên cơ chế này dùng trong môi trường demo.
+Tài khoản mẫu `admin` với mật khẩu `admin123` có thể mở mục **Tài khoản** để tạo, tìm, khóa, mở khóa và đổi vai trò tài khoản.
+
+Chạy `npm.cmd test` để kiểm tra phân quyền, duyệt đồng thời, hoàn tác phiếu khi thiếu tồn, luồng State và nâng cấp dữ liệu SQLite. Bộ kiểm thử dùng kho tài khoản trong bộ nhớ nên không cần kết nối MongoDB.
 
 ## Cấu trúc
 

@@ -1,5 +1,5 @@
 import { notificationObserver } from '../domain/loan-events.js';
-import { unitCodePrefix } from './migrations.js';
+import { backfillLoanHistory, unitCodePrefix } from './migrations.js';
 
 const items = [
   ['TB-001', 'Máy ảnh Sony A6400', 'imaging', 'Máy ảnh không gương lật với ống kính 16–50 mm.', 'camera', 5],
@@ -120,5 +120,6 @@ export function seedDatabase(database, repository) {
     const loan4 = repository.findLoan(4);
     const extension4 = repository.findExtension(4, Number(extResult.lastInsertRowid));
     notify({ type: 'extension_requested', loan: loan4, extension: extension4, occurredAt: extension4.createdAt });
+    backfillLoanHistory(database);
   });
 }

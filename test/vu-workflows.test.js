@@ -6,11 +6,25 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
+import { AccountService } from '../src/application/account-service.js';
+import { AuthFacade } from '../src/application/auth-facade.js';
 import { LoanService } from '../src/application/loan-service.js';
+import {
+  InMemoryAccountRepository,
+  InMemoryAuditRepository,
+  InMemorySessionRepository,
+} from '../src/data/memory-account-repository.js';
 import { SqliteRepository } from '../src/data/sqlite-repository.js';
+import {
+  AccountEvents,
+  auditLogObserver,
+  sessionRevocationObserver,
+  userDirectorySyncObserver,
+} from '../src/domain/account-events.js';
 import { resolveDashboardStrategy } from '../src/domain/dashboard-strategies.js';
 import { LoanEvents, notificationObserver, reminderEventKey } from '../src/domain/loan-events.js';
 import { resolveReportExportStrategy } from '../src/domain/report-strategies.js';
+import { buildAuthChain } from '../src/presentation/auth-middleware.js';
 import { createHttpHandler } from '../src/presentation/http.js';
 
 function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
@@ -86,7 +100,7 @@ describe('EDA + Observer — Mở rộng thông báo đầy đủ sự kiện ng
       const unsubscribeRejected = ctx.events.on('rejected', (event) => rejectedEvents.push(event));
 
       // Từ chối phiếu #5 kèm lý do
-      ctx.service.changeLoan(ctx.staff, 5, 'reject', { reason: 'Thiết bị đang ưu tiên sự kiện khoa.' });
+      ctx.service.changeLoan(ctx.staff, 5, 'reject', { note: 'Thiết bị đang ưu tiên sự kiện khoa.' });
       assert.equal(rejectedEvents.length, 1);
 
       // Tạo phiếu mới, duyệt -> bàn giao -> gia hạn -> trả hoàn tất
@@ -444,6 +458,79 @@ describe('Strategy Báo cáo & Xuất CSV + Kiểm thử HTTP API đầu cuối'
 
       const uiKitRes = await fetch(`${baseUrl}/ui-kit.js`);
       assert.equal(uiKitRes.status, 200);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      ctx.cleanup();
+    }
+  });
+
+  it('tích hợp với chuỗi phân quyền 3 vai trò (Minh): sv01 bị chặn báo cáo (403), thukho & admin xem/xuất CSV thành công (200)', async () => {
+    const ctx = createTempContext();
+    const accountRepo = new InMemoryAccountRepository();
+    const sessionRepo = new InMemorySessionRepository();
+    const auditRepo = new InMemoryAuditRepository();
+    const accountEvents = new AccountEvents();
+    accountEvents.subscribe(sessionRevocationObserver(sessionRepo));
+    accountEvents.subscribe(userDirectorySyncObserver(ctx.repository));
+    accountEvents.subscribe(auditLogObserver(auditRepo));
+
+    const accounts = new AccountService(accountRepo, accountEvents);
+    await accounts.seedDemo();
+    for (const acc of await accountRepo.search('')) ctx.repository.upsertUser(acc);
+
+    const facade = new AuthFacade(accountRepo, sessionRepo, { ttlMinutes: 30 });
+    const auth = { facade, accounts, chain: buildAuthChain(facade, sessionRepo) };
+    const server = createServer(createHttpHandler(ctx.service, auth));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const login = async (username, password) => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      assert.equal(res.status, 200);
+      return (res.headers.get('set-cookie') ?? '').split(';')[0];
+    };
+
+    try {
+      const svCookie = await login('sv01', 'student123');
+      const staffCookie = await login('thukho', 'staff123');
+      const adminCookie = await login('admin', 'admin123');
+
+      // Sinh viên không được xem/xuất báo cáo hay quét nhắc hạn
+      assert.equal((await fetch(`${baseUrl}/api/reports`, { headers: { Cookie: svCookie } })).status, 403);
+      assert.equal((await fetch(`${baseUrl}/api/reports/export.csv`, { headers: { Cookie: svCookie } })).status, 403);
+      assert.equal((await fetch(`${baseUrl}/api/loans/reminders/check`, { method: 'POST', headers: { Cookie: svCookie } })).status, 403);
+
+      // Sinh viên lấy thông báo của chính mình qua cookie phiên
+      const svNoticesRes = await fetch(`${baseUrl}/api/notifications`, { headers: { Cookie: svCookie } });
+      assert.equal(svNoticesRes.status, 200);
+      const svNotices = await svNoticesRes.json();
+      assert.ok(svNotices.items.length >= 1);
+      const markOne = await fetch(`${baseUrl}/api/notifications/${svNotices.items[0].id}/read`, {
+        method: 'POST',
+        headers: { Cookie: svCookie },
+      });
+      assert.equal(markOne.status, 200);
+
+      // Thủ kho quét nhắc hạn và xem báo cáo thành công
+      const staffReminders = await fetch(`${baseUrl}/api/loans/reminders/check`, {
+        method: 'POST',
+        headers: { Cookie: staffCookie },
+      });
+      assert.equal(staffReminders.status, 200);
+      assert.equal((await fetch(`${baseUrl}/api/reports`, { headers: { Cookie: staffCookie } })).status, 200);
+
+      // Quản trị viên thấy roleDashboard.role === 'admin' và xuất CSV báo cáo toàn hệ thống thành công
+      const adminDash = await (await fetch(`${baseUrl}/api/dashboard`, { headers: { Cookie: adminCookie } })).json();
+      assert.equal(adminDash.roleDashboard.role, 'admin');
+      assert.equal(adminDash.roleDashboard.canViewReports, true);
+
+      const adminCsv = await fetch(`${baseUrl}/api/reports/export.csv`, { headers: { Cookie: adminCookie } });
+      assert.equal(adminCsv.status, 200);
+      assert.match(adminCsv.headers.get('content-type') ?? '', /text\/csv/);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       ctx.cleanup();

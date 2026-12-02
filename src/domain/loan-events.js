@@ -40,6 +40,13 @@ export function buildNotification(event, repository) {
         message: `Yêu cầu mượn ${name} (phiếu #${loan.id}) đã bị từ chối.${suffix}`,
       };
     }
+    case 'cancelled':
+      return {
+        userId: loan.borrowerId,
+        eventKey: 'cancelled',
+        title: 'Phiếu mượn đã được hủy',
+        message: `Thủ kho đã hủy phiếu #${loan.id} (${name}).`,
+      };
     case 'borrowed':
       return {
         userId: loan.borrowerId,

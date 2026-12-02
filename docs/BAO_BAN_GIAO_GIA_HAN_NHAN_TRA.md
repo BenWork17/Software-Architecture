@@ -105,25 +105,25 @@ Khi phiếu gồm nhiều nhóm thiết bị, `resolveLoanDueDateStrategy(catego
 
 ## Hợp đồng HTTP API
 
-Tất cả endpoint sử dụng header `X-Demo-Role: student | staff` (mặc định `student`) tương thích bộ khung hiện có.
+Các endpoint xác thực bằng cookie phiên `kho_session`. Bộ kiểm thử gọi `createHttpHandler(service)` có thể dùng header `X-Demo-Role: student | staff`. [Tài liệu tài khoản và phân quyền](MINH_TAI_KHOAN_PHAN_QUYEN.md)
 
 | Phương thức và đường dẫn | Quyền | Payload đầu vào | Kết quả |
 | --- | --- | --- | --- |
-| `GET /api/dashboard` | `student`, `staff` | Không có | Trả `user`, `equipment` (kèm `available`, `reservedCount`, `borrowedCount`, `maintenanceCount`), `loans` (kèm `lines`, `items`, `extensions`, `summary`), `notifications`, và `maintenance` (chỉ có dữ liệu với `staff`). |
+| `GET /api/dashboard` | `student`, `staff`, `admin` | Không có | Trả `user`, `equipment` (kèm `available`, `reservedCount`, `borrowedCount`, `maintenanceCount`), `loans` (kèm `lines`, `items`, `extensions`, `summary`), `notifications`, và `maintenance` có dữ liệu với `staff` và `admin`. |
 | `POST /api/loans` | `student` | `{ equipmentId, purpose }` hoặc `{ items: [{ equipmentId, quantity }], purpose }` | `201`, phiếu mới ở trạng thái `pending`. |
 | `POST /api/loans/:id/actions` | `student`, `staff` | `{ action, ...payload }` (`approve`, `reject`, `cancel`, `handover`, `return`) | `200`, phiếu sau khi chuyển trạng thái (tương thích ngược). |
 | `POST /api/loans/:id/handover` | `staff` | `{ items: [{ loanItemId \| unitCode, accessoriesOk, condition, note }] }` | `200`, phiếu chuyển sang `borrowed` kèm `dueAt` theo Strategy. |
 | `POST /api/loans/:id/returns` | `staff` | `{ items: [{ loanItemId \| unitCode, accessoriesStatus, condition, note }] }` | `200`, phiếu giữ `borrowed` nếu còn chiếc chưa trả hoặc chuyển `returned` khi xong hết. |
 | `POST /api/loans/:id/extensions` | `student` (chủ phiếu) | `{ reason }` | `201`, phiếu kèm bản ghi gia hạn `pending`. |
 | `POST /api/loans/:id/extensions/:extensionId/review` | `staff` | `{ decision: "approve" \| "reject", reviewNote }` | `200`, phiếu sau khi cập nhật kết quả gia hạn và `dueAt` (nếu duyệt). |
-| `GET /api/maintenance` | `staff` | Không có | `200`, danh sách bản ghi chờ bảo trì (`403` nếu `student` gọi). |
+| `GET /api/maintenance` | `staff`, `admin` | Không có | `200`, danh sách bản ghi chờ bảo trì (`403` nếu `student` gọi). |
 | `POST /api/loans/overdue-check` | `staff` | Không có | `200`, `{ count }` số phiếu đang `borrowed` còn chiếc chưa trả bị quá hạn được tạo thông báo mới. |
 
 ### Ví dụ payload nhận trả từng thiết bị
 
 ```json
 POST /api/loans/1/returns
-X-Demo-Role: staff
+Cookie: kho_session=<phiên đăng nhập thủ kho>
 
 {
   "items": [
@@ -154,7 +154,7 @@ X-Demo-Role: staff
 - **Nam (Danh mục, tồn kho và bảo trì):** dùng trực tiếp bảng `equipment_units` (đủ 5 trạng thái) và đọc/cập nhật bảng `maintenance_records` (`pending` -> `in_progress` -> `resolved`). Khi Nam đưa thiết bị từ `maintenance` về `available`, truy vấn tồn khả dụng trong `SqliteRepository` tự phản ánh tăng 1 chiếc.
 - **Chương (Yêu cầu mượn, duyệt phiếu và giữ chỗ):** tái sử dụng cấu trúc `loan_lines`, `loan_items` và các hàm kiểm tra chuyển trạng thái trong `src/domain/loans.js` (`nextLoanStatus`, `validateHandoverInput`, `validateReturnInput`).
 - **Vũ (Thông báo, báo cáo và giao diện dùng chung):** mở rộng subscriber trên `LoanEvents` để tiêu thụ các sự kiện `item_returned`, `extension_requested`, `extension_approved`, `extension_rejected` và truy vấn dữ liệu quá hạn theo `loans` + `loan_items`.
-- **Minh (Tài khoản, phân quyền và tích hợp):** thay việc đọc `X-Demo-Role` trong `src/presentation/http.js` bằng danh tính từ phiên đăng nhập; toàn bộ kiểm tra quyền trong `LoanService` hoạt động dựa trên `user.id` và `user.role`.
+- **Minh (Tài khoản, phân quyền và tích hợp)** xác thực danh tính từ phiên đăng nhập. `LoanService` kiểm tra quyền theo `user.id` và `user.role`.
 
 ## Kiểm thử và xác minh
 
