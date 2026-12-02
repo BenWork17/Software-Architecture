@@ -26,6 +26,12 @@ export function assertStaff(user, message = 'Chỉ thủ kho có quyền thực 
   }
 }
 
+export function assertStaffOrAdmin(user, message = 'Chỉ thủ kho và quản trị viên có quyền xem thông tin kho này.') {
+  if (!user || !['staff', 'admin'].includes(user.role)) {
+    throw new AppError(403, message);
+  }
+}
+
 export class CommandBus {
   #handlers = new Map();
 

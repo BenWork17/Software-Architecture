@@ -8,6 +8,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { SqliteRepository } from '../src/data/sqlite-repository.js';
 
+const demoServer = `
+  import { createServer } from 'node:http';
+  import { LoanService } from './src/application/loan-service.js';
+  import { SqliteRepository } from './src/data/sqlite-repository.js';
+  import { LoanEvents, notificationObserver } from './src/domain/loan-events.js';
+  import { createHttpHandler } from './src/presentation/http.js';
+
+  const repository = new SqliteRepository(process.env.EQUIPMENT_DB_PATH);
+  const events = new LoanEvents();
+  events.subscribe(notificationObserver(repository));
+  const server = createServer(createHttpHandler(new LoanService(repository, events)));
+  server.listen(0, '127.0.0.1', () => process.send(server.address().port));
+`;
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'equipment-test-'));
   const path = join(dir, 'equipment.sqlite');
@@ -25,19 +39,19 @@ function fixture(t) {
   return {
     path,
     async start() {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/server.js'], {
-        env: { ...process.env, PORT: '0', EQUIPMENT_DB_PATH: path },
-        stdio: ['ignore', 'pipe', 'inherit'],
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '--eval', demoServer], {
+        env: { ...process.env, EQUIPMENT_DB_PATH: path },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
       const exit = once(child, 'exit');
       servers.push({ child, exit });
-      const url = await Promise.race([
-        once(child.stdout, 'data').then(([chunk]) => chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]),
+      const [port] = await Promise.race([
+        once(child, 'message'),
         exit.then(([code]) => { throw new Error(`Máy chủ kết thúc sớm với mã ${code}.`); }),
       ]);
 
       return async (route, { role = 'student', payload } = {}) => {
-        const response = await fetch(url + '/api' + route, {
+        const response = await fetch(`http://127.0.0.1:${port}/api${route}`, {
           method: payload === undefined ? 'GET' : 'POST',
           headers: { 'X-Demo-Role': role, 'Content-Type': 'application/json' },
           body: payload === undefined ? undefined : JSON.stringify(payload),

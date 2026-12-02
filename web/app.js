@@ -30,6 +30,7 @@ const views = {
   'phieu-muon': 'Phiếu mượn',
   'bao-tri': 'Bảo trì',
   'thong-bao': 'Thông báo',
+  'tai-khoan': 'Tài khoản',
 };
 
 const categories = {
@@ -121,7 +122,7 @@ const loanHistoryLabels = {
   migration: 'Chuyển dữ liệu cũ',
 };
 
-const roleLabels = { student: 'Sinh viên', staff: 'Thủ kho' };
+const roleLabels = { student: 'Sinh viên', staff: 'Thủ kho', admin: 'Quản trị viên' };
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
 const byId = (id) => document.getElementById(id);
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -168,7 +169,7 @@ const allDialogs = [
   maintenanceDialog,
 ];
 
-let currentRole = localStorage.getItem('equipment-demo-role') === 'staff' ? 'staff' : 'student';
+let currentRole = 'student';
 let dashboard;
 let catalogQuery = { q: '', category: 'all', unitStatus: 'all', availability: 'all', page: 1, pageSize: 4 };
 let catalogData = null;
@@ -207,14 +208,15 @@ function formatLoanTitle(loan) {
 
 function pageFromHash() {
   const key = location.hash.slice(1);
-  if (key === 'bao-tri' && currentRole !== 'staff') return 'tong-quan';
+  if (key === 'bao-tri' && !['staff', 'admin'].includes(currentRole)) return 'tong-quan';
+  if (key === 'tai-khoan' && currentRole !== 'admin') return 'tong-quan';
   return Object.hasOwn(views, key) ? key : 'tong-quan';
 }
 
 function showPage(focus = false) {
   const page = pageFromHash();
   for (const id of Object.keys(views)) byId(id).hidden = !dashboard || id !== page;
-  byId('nav-maintenance').hidden = currentRole !== 'staff';
+  byId('nav-maintenance').hidden = !['staff', 'admin'].includes(currentRole);
   for (const link of navigation.querySelectorAll('a')) {
     if (link.hash === `#${page}`) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -227,7 +229,9 @@ function showPage(focus = false) {
   }
 }
 
-async function fetchCatalog(role = currentRole) {
+class SessionExpiredError extends Error {}
+
+async function fetchCatalog() {
   const params = new URLSearchParams({
     q: catalogQuery.q,
     category: catalogQuery.category,
@@ -236,18 +240,57 @@ async function fetchCatalog(role = currentRole) {
     page: String(catalogQuery.page),
     pageSize: String(catalogQuery.pageSize),
   });
-  return api(`/catalog?${params.toString()}`, { role });
+  return api(`/catalog?${params.toString()}`);
 }
 
-async function api(path, { method = 'GET', payload, role = currentRole } = {}) {
+async function api(path, { method = 'GET', payload } = {}) {
   const response = await fetch(`/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Demo-Role': role },
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   const result = await response.json();
+  if (response.status === 401 && path !== '/auth/login') {
+    showLogin(result.message);
+    throw new SessionExpiredError(result.message);
+  }
+  if (response.status === 403 && /khóa/i.test(result.message ?? '')) {
+    showLogin(result.message);
+    throw new SessionExpiredError(result.message);
+  }
   if (!response.ok) throw new Error(result.message);
   return result;
+}
+
+// ---- Đăng nhập / đăng xuất ----
+function showLogin(message = '') {
+  dashboard = null;
+  catalogData = null;
+  loanFilter = 'all';
+  maintenanceFilter = 'all';
+  maintenanceSearch = '';
+  catalogQuery = { q: '', category: 'all', unitStatus: 'all', availability: 'all', page: 1, pageSize: 4 };
+  byId('search').value = '';
+  byId('filter-unit-status').value = 'all';
+  byId('filter-availability').value = 'all';
+  byId('filter-page-size').value = '4';
+  byId('loan-search').value = '';
+  byId('maintenance-search').value = '';
+  document.body.classList.add('logged-out');
+  byId('login-view').hidden = false;
+  for (const id of Object.keys(views)) byId(id).hidden = true;
+  byId('load-status').hidden = true;
+  for (const dialogEl of allDialogs) if (dialogEl.open) dialogEl.close();
+  const error = byId('login-error');
+  error.textContent = message;
+  error.hidden = !message;
+  byId('login-username').focus();
+}
+
+function hideLogin() {
+  document.body.classList.remove('logged-out');
+  byId('login-view').hidden = true;
 }
 
 function notify(message, isError = false) {
@@ -307,10 +350,12 @@ function renderPagination(pagination) {
 function renderEquipment() {
   if (!dashboard || !catalogData) return;
 
-  const staff = currentRole === 'staff';
+  const isStaff = currentRole === 'staff';
+  const isStudent = currentRole === 'student';
+  const canInspectHistory = isStaff || currentRole === 'admin';
   const { items, pagination, summary } = catalogData;
 
-  byId('add-equipment-btn').hidden = !staff;
+  byId('add-equipment-btn').hidden = !isStaff;
   byId('reset-catalog-filters').hidden = !hasActiveCatalogFilters();
   byId('catalog-count').textContent = `${pagination.totalItems} / ${summary.totalCatalogs} loại thiết bị · ${summary.availableUnits}/${summary.totalUnits} chiếc sẵn sàng`;
 
@@ -343,24 +388,26 @@ function renderEquipment() {
       ? `<div class="equipment-unit-preview">${visibleUnits.map((unit) => {
           const isMatched = matchedSet.has(unit.code);
           const cls = `${unit.status}${isMatched ? ' matched' : ''}`;
-          if (staff) {
+          if (canInspectHistory) {
             return `<button type="button" class="unit-chip-button ${cls}" data-open-unit-history="${escapeHTML(unit.code)}" title="Xem lịch sử ${escapeHTML(unit.code)} (${unitStatusLabels[unit.status] ?? unit.status})"><code>${escapeHTML(unit.code)}</code></button>`;
           }
           return `<span class="unit-chip-button ${cls}" title="${unitStatusLabels[unit.status] ?? unit.status}"><code>${escapeHTML(unit.code)}</code></span>`;
-        }).join('')}${remainingUnits > 0 && staff
+        }).join('')}${remainingUnits > 0 && isStaff
           ? `<button type="button" class="unit-chip-button" data-open-units="${escapeHTML(item.id)}">+${remainingUnits} chiếc</button>`
           : remainingUnits > 0 ? `<span class="unit-chip-button">+${remainingUnits}</span>` : ''}</div>`
       : '';
 
-    const actions = staff
+    const actions = isStaff
       ? `<div class="equipment-card-actions">
           <button type="button" class="button secondary small" data-open-units="${escapeHTML(item.id)}" ${busy ? 'disabled' : ''}>${icon('layers')} Từng chiếc</button>
           <button type="button" class="button secondary small" data-edit-equipment="${escapeHTML(item.id)}" ${busy ? 'disabled' : ''}>${icon('edit')} Sửa</button>
           <button type="button" class="button secondary small" data-toggle-pause="${escapeHTML(item.id)}" data-next-paused="${!paused}" ${busy ? 'disabled' : ''}>${icon(paused ? 'play' : 'pause')} ${paused ? 'Mở lại' : 'Tạm ngừng'}</button>
         </div>`
-      : `<div class="equipment-card-actions">
-          <button type="button" class="button secondary small" data-request="${escapeHTML(item.id)}" ${item.canBorrow && !busy ? '' : 'disabled'}>${icon('plus')} ${paused ? 'Tạm ngừng' : 'Yêu cầu mượn'}</button>
-        </div>`;
+      : isStudent
+        ? `<div class="equipment-card-actions">
+            <button type="button" class="button secondary small" data-request="${escapeHTML(item.id)}" ${item.canBorrow && !busy ? '' : 'disabled'}>${icon('plus')} ${paused ? 'Tạm ngừng' : 'Yêu cầu mượn'}</button>
+          </div>`
+        : '';
 
     return `<article class="equipment-card ${paused ? 'paused-card' : ''}">
       ${renderPhoto(item)}
@@ -381,7 +428,7 @@ function renderEquipment() {
 }
 
 function renderMetrics() {
-  const staff = currentRole === 'staff';
+  const staff = currentRole !== 'student';
   const available = dashboard.equipment.reduce((total, item) => total + item.available, 0);
   const pendingOrHandover = dashboard.loans.filter((loan) =>
     loan.status === 'pending' || loan.status === 'approved' || Boolean(loan.summary?.pendingExtension)
@@ -460,15 +507,19 @@ function renderExtensionBox(loan, staff) {
 
 function renderLoans() {
   const staff = currentRole === 'staff';
-  byId('loan-description').textContent = staff
-    ? 'Duyệt phiếu, kiểm tra bàn giao theo mã thiết bị, xử lý gia hạn và nhận trả từng chiếc.'
-    : 'Theo dõi hạn trả, tình trạng từng thiết bị và kết quả gia hạn của bạn.';
+  const student = currentRole === 'student';
+  const descriptions = {
+    staff: 'Duyệt phiếu, kiểm tra bàn giao theo mã thiết bị, xử lý gia hạn và nhận trả từng chiếc.',
+    student: 'Theo dõi hạn trả, tình trạng từng thiết bị và kết quả gia hạn của bạn.',
+    admin: 'Xem phiếu mượn, hạn trả và lịch sử xử lý của toàn kho.',
+  };
+  byId('loan-description').textContent = descriptions[currentRole];
   byId('check-overdue').hidden = !staff;
-  byId('new-loan').hidden = staff;
-  byId('loan-search').closest('label').hidden = !staff;
+  byId('new-loan').hidden = !student;
+  byId('loan-search').closest('label').hidden = student;
 
   renderLoanFilters();
-  const search = staff ? normalize(byId('loan-search').value) : '';
+  const search = student ? '' : normalize(byId('loan-search').value);
   const filteredLoans = dashboard.loans.filter((loan) => {
     if (!matchesLoanFilter(loan, loanFilter)) return false;
     if (!search) return true;
@@ -553,12 +604,10 @@ function renderLoans() {
           buttons.push(`<button type="button" class="button small secondary" data-open-review="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xử lý gia hạn</button>`);
         }
       }
-    } else {
-      if (summary.canRequestExtension) {
-        buttons.push(`<button type="button" class="button small secondary" data-open-extension="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xin gia hạn</button>`);
-      }
+    } else if (student && summary.canRequestExtension) {
+      buttons.push(`<button type="button" class="button small secondary" data-open-extension="${loan.id}" ${busy ? 'disabled' : ''}>${icon('calendarPlus')} Xin gia hạn</button>`);
     }
-    if (loan.actions.includes('cancel')) {
+    if ((staff || student) && loan.actions.includes('cancel')) {
       buttons.push(`<button type="button" class="button small secondary" data-action="cancel" data-loan="${loan.id}" ${busy ? 'disabled' : ''}>Hủy phiếu</button>`);
     }
 
@@ -583,6 +632,7 @@ function renderLoans() {
 }
 
 function renderMaintenanceCard(record) {
+  const isStaff = currentRole === 'staff';
   const statusTone = record.status === 'resolved'
     ? 'good'
     : record.status === 'in_progress' ? '' : 'attention';
@@ -591,10 +641,10 @@ function renderMaintenanceCard(record) {
     : '<span class="loan-id-tag">Chưa lập phiếu</span>';
 
   const actions = [];
-  if (record.status === 'pending') {
+  if (isStaff && record.status === 'pending') {
     actions.push(`<button type="button" class="button small primary" data-maint-start="${record.id}" ${busy ? 'disabled' : ''}>${icon('wrench')} Lập phiếu</button>`);
     actions.push(`<button type="button" class="button small secondary" data-maint-complete="${record.id}" ${busy ? 'disabled' : ''}>${icon('check')} Đưa về kho</button>`);
-  } else if (record.status === 'in_progress') {
+  } else if (isStaff && record.status === 'in_progress') {
     actions.push(`<button type="button" class="button small secondary" data-maint-progress="${record.id}" ${busy ? 'disabled' : ''}>${icon('edit')} Ghi xử lý</button>`);
     actions.push(`<button type="button" class="button small primary" data-maint-complete="${record.id}" ${busy ? 'disabled' : ''}>${icon('check')} Đưa về kho</button>`);
   }
@@ -646,10 +696,11 @@ function renderMaintenanceCard(record) {
 
 function renderMaintenance() {
   const section = byId('maintenance-section');
-  const staff = currentRole === 'staff';
-  section.hidden = !staff;
-  byId('new-maintenance-btn').hidden = !staff;
-  if (!staff) return;
+  const canView = currentRole === 'staff' || currentRole === 'admin';
+  const isStaff = currentRole === 'staff';
+  section.hidden = !canView;
+  byId('new-maintenance-btn').hidden = !isStaff;
+  if (!canView) return;
 
   const allRecords = dashboard.maintenance ?? [];
   const openRecords = allRecords.filter((record) => record.status !== 'resolved');
@@ -691,7 +742,9 @@ function renderNotifications() {
   const unread = dashboard.notifications.filter((notice) => !notice.readAt).length;
   byId('read-all').hidden = unread === 0;
   byId('notification-description').textContent = unread ? `${unread} thông báo chưa đọc.` : 'Bạn đã xem hết thông báo.';
-  for (const indicator of document.querySelectorAll('.unread-indicator')) indicator.hidden = !unread;
+  for (const indicator of document.querySelectorAll('.header-bell .unread-indicator, a[href="#thong-bao"] .unread-indicator')) {
+    indicator.hidden = !unread;
+  }
   document.querySelector('.header-bell').setAttribute('aria-label', unread ? `Thông báo, ${unread} chưa đọc` : 'Thông báo');
 
   byId('notifications-list').innerHTML = dashboard.notifications.map((notice) =>
@@ -706,27 +759,27 @@ function renderNotifications() {
 }
 
 function renderDashboard() {
-  const { name, role } = dashboard.user;
+  const { name, role, username, studentCode } = dashboard.user;
+  currentRole = role;
+  hideLogin();
   byId('user-name').textContent = name;
   byId('user-role').textContent = roleLabels[role];
-  byId('avatar').textContent = name.split(' ').map((word) => word[0]).join('');
-  rolePicker.querySelector('summary').setAttribute('aria-label', `${name}, ${roleLabels[role]}. Đổi tài khoản demo`);
-  for (const button of rolePicker.querySelectorAll('[data-role]')) {
-    button.setAttribute('aria-pressed', button.dataset.role === role ? 'true' : 'false');
-  }
+  byId('avatar').textContent = name.split(' ').map((word) => word[0]).join('').slice(0, 3);
+  byId('account-detail').textContent = `@${username}${studentCode ? ` · ${studentCode}` : ''}`;
+  rolePicker.querySelector('summary').setAttribute('aria-label', `${name}, ${roleLabels[role]}. Mở menu tài khoản`);
+  byId('nav-accounts').hidden = role !== 'admin';
   renderMetrics();
   renderEquipment();
   renderLoans();
   renderNotifications();
   byId('load-status').hidden = true;
   showPage();
+  if (role === 'admin') loadAccounts();
 }
 
 async function refresh() {
-  const [nextDashboard, nextCatalog] = await Promise.all([
-    api('/dashboard'),
-    fetchCatalog(),
-  ]);
+  const nextDashboard = await api('/dashboard');
+  const nextCatalog = await fetchCatalog();
   dashboard = nextDashboard;
   catalogData = nextCatalog;
   catalogQuery.page = nextCatalog.pagination.page;
@@ -740,9 +793,13 @@ async function reloadCatalogOnly() {
   syncBusyButtons();
 }
 
+function handleCatalogError(error) {
+  if (!(error instanceof SessionExpiredError)) notify(error.message, true);
+}
+
 function syncBusyButtons() {
   const controls = document.querySelectorAll(
-    '[data-role], [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-open-units], [data-edit-equipment], [data-toggle-pause], [data-save-unit], [data-open-unit-history], [data-maint-start], [data-maint-progress], [data-maint-complete], [data-close-dialog], #new-loan, #add-equipment-btn, #new-maintenance-btn, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
+    '#logout-btn, [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-open-units], [data-edit-equipment], [data-toggle-pause], [data-save-unit], [data-open-unit-history], [data-maint-start], [data-maint-progress], [data-maint-complete], [data-close-dialog], #new-loan, #add-equipment-btn, #new-maintenance-btn, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
   );
   for (const button of controls) button.disabled = busy;
   if (dashboard) {
@@ -761,7 +818,7 @@ async function perform(work, onError = (error) => notify(error.message, true)) {
   try {
     await work();
   } catch (error) {
-    onError(error);
+    if (!(error instanceof SessionExpiredError)) onError(error);
   } finally {
     busy = false;
     syncBusyButtons();
@@ -1095,30 +1152,136 @@ document.querySelector('.skip-link').addEventListener('click', (event) => {
 });
 
 rolePicker.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-role]');
+  const button = event.target.closest('#logout-btn');
   if (!button) return;
   rolePicker.open = false;
-  rolePicker.querySelector('summary').focus();
-
-  const role = button.dataset.role;
-  if (role === currentRole) return;
   perform(async () => {
-    const [nextDashboard, nextCatalog] = await Promise.all([
-      api('/dashboard', { role }),
-      fetchCatalog(role),
-    ]);
-    currentRole = role;
-    loanFilter = 'all';
-    maintenanceFilter = 'all';
-    byId('loan-search').value = '';
-    localStorage.setItem('equipment-demo-role', role);
-    dashboard = nextDashboard;
-    catalogData = nextCatalog;
-    if (role !== 'staff' && location.hash === '#bao-tri') {
-      location.hash = 'tong-quan';
+    await api('/auth/logout', { method: 'POST' });
+    showLogin();
+    notify('Bạn đã đăng xuất.');
+  });
+});
+
+byId('login-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const error = byId('login-error');
+  error.hidden = true;
+  const submit = event.target.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  (async () => {
+    try {
+      await api('/auth/login', {
+        method: 'POST',
+        payload: { username: byId('login-username').value, password: byId('login-password').value },
+      });
+      byId('login-password').value = '';
+      location.hash = '';
+      await refresh();
+      notify(`Xin chào ${dashboard.user.name}.`);
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+      byId('login-password').select();
+    } finally {
+      submit.disabled = false;
     }
-    renderDashboard();
-    notify(`Đang xem với vai trò ${roleLabels[role].toLowerCase()}.`);
+  })();
+});
+
+// ---- Quản lý tài khoản (quản trị viên) ----
+let accountSearchTimer;
+async function loadAccounts() {
+  try {
+    const list = await api(`/accounts?q=${encodeURIComponent(byId('account-search').value)}`);
+    renderAccounts(list);
+  } catch (error) {
+    if (!(error instanceof SessionExpiredError)) notify(error.message, true);
+  }
+}
+
+function renderAccounts(list) {
+  const meId = dashboard?.user.id;
+  byId('account-count').textContent = `${list.length} tài khoản`;
+  byId('accounts-list').innerHTML = list.map((acc) => {
+    const locked = acc.status === 'locked';
+    const self = acc.id === meId;
+    const roleOptions = Object.entries(roleLabels)
+      .map(([key, label]) => `<option value="${key}" ${key === acc.role ? 'selected' : ''}>${label}</option>`).join('');
+    return `<article class="list-item account-row ${locked ? 'locked' : ''}">
+      <span class="item-icon ${locked ? 'attention' : ''}" data-icon>${icon(acc.role === 'student' ? 'user' : 'shield')}</span>
+      <div class="item-content">
+        <div class="item-title">
+          <h2>${escapeHTML(acc.name)}</h2>
+          <span class="badge ${locked ? 'attention' : 'good'}"><span class="badge-dot"></span>${locked ? 'Đã khóa' : 'Hoạt động'}</span>
+          ${self ? '<span class="badge soft">Bạn</span>' : ''}
+        </div>
+        <p class="dates"><span>@${escapeHTML(acc.username)}</span>${acc.studentCode ? `<span>MSSV ${escapeHTML(acc.studentCode)}</span>` : ''}<span>${roleLabels[acc.role]}</span></p>
+      </div>
+      <div class="list-actions">
+        <select class="account-role" data-account-role="${escapeHTML(acc.id)}" aria-label="Vai trò của ${escapeHTML(acc.name)}" ${self ? 'disabled' : ''}>${roleOptions}</select>
+        ${self ? '' : `<button type="button" class="button small secondary" data-account-${locked ? 'unlock' : 'lock'}="${escapeHTML(acc.id)}">${locked ? 'Mở khóa' : 'Khóa'}</button>`}
+      </div>
+    </article>`;
+  }).join('') || empty('Không tìm thấy tài khoản phù hợp.');
+}
+
+byId('account-search').addEventListener('input', () => {
+  clearTimeout(accountSearchTimer);
+  accountSearchTimer = setTimeout(loadAccounts, 250);
+});
+
+byId('accounts-list').addEventListener('click', (event) => {
+  const lockBtn = event.target.closest('[data-account-lock]');
+  const unlockBtn = event.target.closest('[data-account-unlock]');
+  const target = lockBtn ?? unlockBtn;
+  if (!target) return;
+  const id = lockBtn ? lockBtn.dataset.accountLock : unlockBtn.dataset.accountUnlock;
+  if (lockBtn && !confirm('Khóa tài khoản này? Mọi phiên đang mở của tài khoản sẽ mất quyền truy cập.')) return;
+  perform(async () => {
+    const acc = await api(`/accounts/${encodeURIComponent(id)}/${lockBtn ? 'lock' : 'unlock'}`, { method: 'POST' });
+    notify(lockBtn ? `Đã khóa tài khoản ${acc.name}.` : `Đã mở khóa tài khoản ${acc.name}.`);
+    await loadAccounts();
+  });
+});
+
+byId('accounts-list').addEventListener('change', (event) => {
+  const select = event.target.closest('[data-account-role]');
+  if (!select) return;
+  perform(async () => {
+    const acc = await api(`/accounts/${encodeURIComponent(select.dataset.accountRole)}/role`, {
+      method: 'POST', payload: { role: select.value },
+    });
+    notify(`Đã đổi vai trò của ${acc.name} thành ${roleLabels[acc.role].toLowerCase()}.`);
+  }, (error) => notify(error.message, true)).finally(loadAccounts);
+});
+
+byId('account-new-role').addEventListener('change', () => {
+  byId('account-new-code-field').hidden = byId('account-new-role').value !== 'student';
+});
+
+byId('account-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const error = byId('account-form-error');
+  error.hidden = true;
+  const form = event.target;
+  perform(async () => {
+    const acc = await api('/accounts', {
+      method: 'POST',
+      payload: {
+        username: byId('account-new-username').value,
+        name: byId('account-new-name').value,
+        role: byId('account-new-role').value,
+        studentCode: byId('account-new-role').value === 'student' ? byId('account-new-code').value : null,
+        password: byId('account-new-password').value,
+      },
+    });
+    form.reset();
+    byId('account-new-code-field').hidden = false;
+    notify(`Đã tạo tài khoản ${acc.username}.`);
+    await loadAccounts();
+  }, (failure) => {
+    error.textContent = failure.message;
+    error.hidden = false;
   });
 });
 
@@ -1285,7 +1448,7 @@ function renderUnitHistoryBody() {
 }
 
 async function openUnitHistoryDialog(unitCode) {
-  if (currentRole !== 'staff') return;
+  if (!['staff', 'admin'].includes(currentRole)) return;
   await perform(async () => {
     const history = await api(`/units/${encodeURIComponent(unitCode)}/history`);
     activeUnitHistory = history;
@@ -1393,7 +1556,7 @@ byId('search').addEventListener('input', (event) => {
   catalogQuery.page = 1;
   clearTimeout(searchDebounceTimer);
   searchDebounceTimer = setTimeout(() => {
-    reloadCatalogOnly().catch((error) => notify(error.message, true));
+    reloadCatalogOnly().catch(handleCatalogError);
   }, 180);
 });
 
@@ -1402,25 +1565,25 @@ byId('categories').addEventListener('click', (event) => {
   if (!button) return;
   catalogQuery.category = button.dataset.category;
   catalogQuery.page = 1;
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('filter-unit-status').addEventListener('change', (event) => {
   catalogQuery.unitStatus = event.target.value;
   catalogQuery.page = 1;
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('filter-availability').addEventListener('change', (event) => {
   catalogQuery.availability = event.target.value;
   catalogQuery.page = 1;
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('filter-page-size').addEventListener('change', (event) => {
   catalogQuery.pageSize = Number(event.target.value) || 4;
   catalogQuery.page = 1;
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('reset-catalog-filters').addEventListener('click', () => {
@@ -1428,14 +1591,14 @@ byId('reset-catalog-filters').addEventListener('click', () => {
   byId('search').value = '';
   byId('filter-unit-status').value = 'all';
   byId('filter-availability').value = 'all';
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('catalog-pagination').addEventListener('click', (event) => {
   const button = event.target.closest('[data-catalog-page]');
   if (!button || button.disabled) return;
   catalogQuery.page = Number(button.dataset.catalogPage);
-  reloadCatalogOnly().catch((error) => notify(error.message, true));
+  reloadCatalogOnly().catch(handleCatalogError);
 });
 
 byId('add-equipment-btn').addEventListener('click', () => openCatalogDialog(null));
@@ -1637,7 +1800,7 @@ maintenanceForm.addEventListener('submit', (event) => {
 
 document.addEventListener('click', (event) => {
   const historyBtn = event.target.closest('[data-open-unit-history]');
-  if (historyBtn && !busy && currentRole === 'staff') {
+  if (historyBtn && !busy && ['staff', 'admin'].includes(currentRole)) {
     openUnitHistoryDialog(historyBtn.dataset.openUnitHistory);
   }
 });

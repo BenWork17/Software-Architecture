@@ -554,3 +554,20 @@ dialog .form-error { color: var(--attention); margin: 10px 0 0; font-size: .86re
 .loan-detail-lines :is(time, small) { display: block; color: var(--muted); font-size: .82rem; }
 .loan-detail-lines p { margin: 4px 0 0; white-space: pre-wrap; }
 .loan-line-stock { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; }
+
+/* ---- Minh: đăng nhập & quản lý tài khoản ---- */
+#nav-accounts[hidden], .login-view[hidden], #account-new-code-field[hidden] { display: none !important; }
+body.logged-out .site-header .account-controls, body.logged-out .floating-nav, body.logged-out .site-footer { visibility: hidden; }
+.login-view { position: fixed; inset: 0; z-index: 7; display: grid; place-items: center; padding: 20px; background: var(--paper); }
+.login-card { display: grid; gap: 14px; width: min(400px, 100%); padding: 32px 28px; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); box-shadow: 0 12px 32px #492c151c; }
+.login-card .brand-icon { display: grid; place-items: center; }
+.login-card h1 { font: 700 1.4rem/1.3 var(--serif); color: var(--strong); }
+.login-card label, .account-form label { display: grid; gap: 6px; font-size: .88rem; font-weight: 700; color: var(--muted); }
+.login-card input, .account-form input, .account-form select, .account-role { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
+.login-hint { font-size: .78rem; color: var(--muted); }
+.account-form { display: grid; gap: 12px; margin: 18px 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.account-form h2 { font: 700 1.05rem/1.3 var(--serif); color: var(--strong); }
+.account-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.account-form button { justify-self: start; }
+.account-row.locked { opacity: .78; }
+.account-row .list-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

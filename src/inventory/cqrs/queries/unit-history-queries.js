@@ -1,10 +1,10 @@
 import { AppError } from '../../../domain/errors.js';
-import { assertStaff, QUERIES } from '../bus.js';
+import { assertStaffOrAdmin, QUERIES } from '../bus.js';
 import { findUnitByRef } from '../commands/unit-commands.js';
 
 export function registerUnitHistoryQueries(queryBus, repository) {
   queryBus.register(QUERIES.GET_EQUIPMENT_UNIT_HISTORY, (params = {}, { user }) => {
-    assertStaff(user, 'Chỉ thủ kho có quyền xem chi tiết lịch sử từng thiết bị vật lý.');
+    assertStaffOrAdmin(user, 'Chỉ thủ kho và quản trị viên có quyền xem chi tiết lịch sử từng thiết bị vật lý.');
 
     const db = repository.database;
     const unit = findUnitByRef(db, params.unitRef);

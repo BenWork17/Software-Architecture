@@ -6,10 +6,24 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
+import { AccountService } from '../src/application/account-service.js';
+import { AuthFacade } from '../src/application/auth-facade.js';
 import { LoanService } from '../src/application/loan-service.js';
+import {
+  InMemoryAccountRepository,
+  InMemoryAuditRepository,
+  InMemorySessionRepository,
+} from '../src/data/memory-account-repository.js';
 import { SqliteRepository } from '../src/data/sqlite-repository.js';
+import {
+  AccountEvents,
+  auditLogObserver,
+  sessionRevocationObserver,
+  userDirectorySyncObserver,
+} from '../src/domain/account-events.js';
 import { LoanEvents, notificationObserver } from '../src/domain/loan-events.js';
 import { COMMANDS, createInventoryModule, QUERIES } from '../src/inventory/cqrs/index.js';
+import { buildAuthChain } from '../src/presentation/auth-middleware.js';
 import { createHttpHandler } from '../src/presentation/http.js';
 
 function createTempContext(initialNow = new Date('2026-12-02T10:00:00.000Z')) {
@@ -592,6 +606,95 @@ describe('Kiểm thử tích hợp HTTP API phân hệ Nam (CQRS)', () => {
       // Sinh viên không được xem lịch sử từng chiếc
       const studentHistory = await request('/api/units/CAM-002/history', { role: 'student' });
       assert.equal(studentHistory.status, 403);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      ctx.cleanup();
+    }
+  });
+
+  it('tích hợp phiên đăng nhập & phân quyền 3 vai trò (Minh Auth Chain + Nam CQRS)', async () => {
+    const ctx = createTempContext('2026-12-02T08:00:00.000Z');
+    const accountsRepo = new InMemoryAccountRepository();
+    const sessions = new InMemorySessionRepository();
+    const audit = new InMemoryAuditRepository();
+    const accountEvents = new AccountEvents();
+    accountEvents.subscribe(sessionRevocationObserver(sessions));
+    accountEvents.subscribe(userDirectorySyncObserver(ctx.repository));
+    accountEvents.subscribe(auditLogObserver(audit));
+
+    const accounts = new AccountService(accountsRepo, accountEvents);
+    await accounts.seedDemo();
+    const facade = new AuthFacade(accountsRepo, sessions);
+    const auth = { facade, accounts, chain: buildAuthChain(facade, sessions) };
+
+    const server = createServer(createHttpHandler(ctx.loanService, auth, ctx.inventory));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const call = async (path, { method = 'GET', cookie, payload } = {}) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+      });
+      return { status: response.status, body: await response.json(), setCookie: response.headers.get('set-cookie') };
+    };
+    const login = async (username, password) => {
+      const res = await call('/api/auth/login', { method: 'POST', payload: { username, password } });
+      assert.equal(res.status, 200);
+      return res.setCookie.split(';')[0];
+    };
+
+    try {
+      // Chưa đăng nhập bị chặn 401
+      assert.equal((await call('/api/catalog')).status, 401);
+
+      const studentCookie = await login('sv01', 'student123');
+      const staffCookie = await login('thukho', 'staff123');
+      const adminCookie = await login('admin', 'admin123');
+
+      // Sinh viên: xem danh mục được, ghi danh mục & xem lịch sử từng chiếc bị 403
+      assert.equal((await call('/api/catalog?q=CAM-001', { cookie: studentCookie })).status, 200);
+      assert.equal((await call('/api/catalog', { method: 'POST', cookie: studentCookie, payload: {} })).status, 403);
+      assert.equal((await call('/api/units/CAM-001/history', { cookie: studentCookie })).status, 403);
+
+      // Quản trị viên: xem danh mục, bảo trì, lịch sử từng chiếc ở chế độ chỉ đọc; chặn ghi 403
+      assert.equal((await call('/api/catalog', { cookie: adminCookie })).status, 200);
+      assert.equal((await call('/api/units/CAM-001/history', { cookie: adminCookie })).status, 200);
+      assert.equal((await call('/api/catalog', { method: 'POST', cookie: adminCookie, payload: {} })).status, 403);
+      assert.equal((await call('/api/units/CAM-004', { method: 'PATCH', cookie: adminCookie, payload: { status: 'retired' } })).status, 403);
+
+      // Thủ kho: toàn quyền Command & Query kho (kể cả PATCH)
+      const created = await call('/api/catalog', {
+        method: 'POST',
+        cookie: staffCookie,
+        payload: {
+          id: 'TB-030',
+          name: 'Đèn quay Godox SL60W',
+          category: 'accessories',
+          description: 'Đèn studio ánh sáng liên tục.',
+          photo: 'gimbal',
+          storageLocation: 'Kệ ánh sáng D3',
+          initialUnits: 1,
+        },
+      });
+      assert.equal(created.status, 201);
+
+      const patched = await call('/api/catalog/TB-030', {
+        method: 'PATCH',
+        cookie: staffCookie,
+        payload: { storageLocation: 'Tủ ánh sáng D4' },
+      });
+      assert.equal(patched.status, 200);
+      assert.equal(patched.body.storageLocation, 'Tủ ánh sáng D4');
+
+      const unitPatch = await call('/api/units/CAM-004', {
+        method: 'PATCH',
+        cookie: staffCookie,
+        payload: { status: 'retired', conditionNote: 'Kiểm tra phân quyền PATCH' },
+      });
+      assert.equal(unitPatch.status, 200);
+      assert.equal(unitPatch.body.unit.status, 'retired');
     } finally {
       await new Promise((resolve) => server.close(resolve));
       ctx.cleanup();
