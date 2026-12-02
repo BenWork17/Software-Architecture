@@ -742,7 +742,7 @@ async function reloadCatalogOnly() {
 
 function syncBusyButtons() {
   const controls = document.querySelectorAll(
-    '[data-role], [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-open-units], [data-edit-equipment], [data-toggle-pause], [data-open-unit-history], [data-maint-start], [data-maint-progress], [data-maint-complete], [data-close-dialog], #new-loan, #add-equipment-btn, #new-maintenance-btn, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
+    '[data-role], [data-action], [data-open-detail], [data-open-handover], [data-open-return], [data-open-extension], [data-open-review], [data-open-units], [data-edit-equipment], [data-toggle-pause], [data-save-unit], [data-open-unit-history], [data-maint-start], [data-maint-progress], [data-maint-complete], [data-close-dialog], #new-loan, #add-equipment-btn, #new-maintenance-btn, #check-overdue, #read-all, #approve-extension-btn, #reject-extension-btn, dialog button[type="submit"]'
   );
   for (const button of controls) button.disabled = busy;
   if (dashboard) {
