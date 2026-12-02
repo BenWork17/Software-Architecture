@@ -1,9 +1,10 @@
 import {
   AppError,
+  LoanRequestAdapter,
+  LoanStateFactory,
   calculateDueDate,
   loanCategories,
   nextLoanStatus,
-  normalizeLoanRequestInput,
   summarizeLoan,
   validateExtensionRequest,
   validateExtensionReview,
@@ -17,6 +18,11 @@ function assertPositiveId(id, notFoundMessage) {
   }
 }
 
+/**
+ * Facade Pattern - Cung cấp giao diện nghiệp vụ đơn giản, thống nhất cho tầng HTTP (Controller),
+ * che giấu sự phối hợp giữa State, Strategy, Adapter, Factory Method, Observer và giao dịch SQLite.
+ * Dependency Injection - Nhận các phụ thuộc (repository, events, clock) qua constructor.
+ */
 export class LoanService {
   #repository;
   #events;
@@ -61,7 +67,7 @@ export class LoanService {
       throw new AppError(403, 'Chỉ sinh viên có thể gửi yêu cầu mượn.');
     }
 
-    const { purpose, lines } = normalizeLoanRequestInput(input);
+    const { purpose, lines } = LoanRequestAdapter.adapt(input);
 
     return this.#repository.transaction(() => {
       for (const line of lines) {
@@ -141,7 +147,7 @@ export class LoanService {
         throw new AppError(404, 'Không tìm thấy phiếu mượn.');
       }
 
-      nextLoanStatus(loan, 'handover', user);
+      LoanStateFactory.create(loan.status).handover(loan, user);
       const inspections = validateHandoverInput(loan, payload);
 
       const now = this.#clock();
@@ -164,7 +170,7 @@ export class LoanService {
         throw new AppError(404, 'Không tìm thấy phiếu mượn.');
       }
 
-      nextLoanStatus(loan, 'return', user);
+      LoanStateFactory.create(loan.status).returnItems(loan, user);
       const entries = validateReturnInput(loan, payload);
 
       const occurredAt = this.#clock().toISOString();

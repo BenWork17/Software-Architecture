@@ -10,14 +10,16 @@ Phân hệ này mở rộng bộ khung [SPEC.md](../SPEC.md) để xử lý đ�
 | Dữ liệu | `src/data/migrations.js` | Nâng cấp an toàn cơ sở dữ liệu SQLite từ bộ khung cũ (`main`), sinh mã thiết bị vật lý và backfill `loan_lines`, `loan_items`, `notifications.event_key`. |
 | Dữ liệu | `src/data/seed.js` | Khởi tạo dữ liệu mẫu phủ cả phiếu nhiều chiếc, phiếu đa nhóm, phiếu quá hạn và yêu cầu gia hạn chờ duyệt. |
 | Dữ liệu | `src/data/sqlite-repository.js` | Tính tồn khả dụng từ `equipment_units`, hydrate chi tiết phiếu và thực thi giao dịch SQLite `BEGIN IMMEDIATE`. |
-| Nghiệp vụ miền | `src/domain/due-date-strategy.js` | Mẫu Strategy (`FixedDaysDueDateStrategy`) tính hạn trả 3 ngày hoặc 7 ngày và chọn hạn ngắn nhất cho phiếu đa nhóm. |
-| Nghiệp vụ miền | `src/domain/loans.js` | Luật chuyển trạng thái (State), kiểm tra hợp lệ đầu vào cho phiếu nhiều thiết bị, bàn giao, nhận trả, gia hạn và tính `summary`. |
-| Nghiệp vụ miền | `src/domain/loan-events.js` | Mẫu Observer phát và ghi thông báo với `event_key` cho bàn giao, trả một phần, hoàn tất, gia hạn và quá hạn. |
+| Nghiệp vụ miền | `src/domain/due-date-strategy.js` | Mẫu Strategy (`DueDateStrategy`, `ShortLoanStrategy`, `StandardLoanStrategy`, `DueDateCalculator`) và Factory Method (`DueDateStrategyFactory`) tính hạn trả 3 ngày hoặc 7 ngày và chọn hạn ngắn nhất cho phiếu đa nhóm. |
+| Nghiệp vụ miền | `src/domain/loan-state.js` | Mẫu State (`LoanState` và 6 lớp trạng thái cụ thể) cùng Factory Method (`LoanStateFactory`) kiểm soát chuyển trạng thái và phân quyền. |
+| Nghiệp vụ miền | `src/domain/loan-request-adapter.js` | Mẫu Adapter (`LoanRequestAdapter`, `HandoverPayloadAdapter`, `ReturnPayloadAdapter`) chuyển đổi payload API kiểu cũ sang cấu trúc phiếu nhiều thiết bị mới. |
+| Nghiệp vụ miền | `src/domain/loans.js` | Kiểm tra hợp lệ đầu vào cho bàn giao, nhận trả, gia hạn và hàm tính `summary`. |
+| Nghiệp vụ miền | `src/domain/loan-events.js` | Mẫu Observer (`LoanEvents`, `NotificationObserver`) và Factory Method (`NotificationFactory`) ghi thông báo với `event_key` cho bàn giao, trả một phần, hoàn tất, gia hạn và quá hạn. |
 | Nghiệp vụ miền | `src/domain/errors.js` | Định nghĩa `AppError` dùng chung cho domain và presentation. |
-| Ứng dụng | `src/application/loan-service.js` | Điều phối giao dịch cho `handoverLoan`, `returnLoanItems`, `requestExtension`, `reviewExtension`, `listMaintenance`, giữ tương thích ngược `requestLoan` và `changeLoan`. |
+| Ứng dụng | `src/application/loan-service.js` | Mẫu Facade và Dependency Injection điều phối `handoverLoan`, `returnLoanItems`, `requestExtension`, `reviewExtension`, `listMaintenance`, giữ tương thích ngược `requestLoan` và `changeLoan`. |
 | Trình bày HTTP | `src/presentation/http.js` | Định tuyến REST API mới, truyền payload mở rộng cho `/actions`, giới hạn JSON 32 KB và ánh xạ lỗi `AppError`. |
 | Giao diện | `web/index.html`, `web/styles.css`, `web/app.js` | Màn hình theo dõi hạn trả có bộ lọc trạng thái, 4 modal tác nghiệp, form mượn nhiều thiết bị và danh sách chờ bảo trì cho thủ kho. |
-| Kiểm thử | `test/bao-workflows.test.js` | 11 test case đơn vị và tích hợp HTTP chạy trên `node:test` với tệp SQLite tạm. |
+| Kiểm thử | `test/bao-workflows.test.js` | 15 test case đơn vị và tích hợp HTTP chạy trên `node:test` với tệp SQLite tạm. |
 
 ## Quy tắc nghiệp vụ và design pattern
 
@@ -35,12 +37,12 @@ stateDiagram-v2
 
 ### Strategy tính hạn trả và ngày gia hạn
 
-`src/domain/due-date-strategy.js` định nghĩa `FixedDaysDueDateStrategy`:
+`src/domain/due-date-strategy.js` định nghĩa lớp cơ sở `DueDateStrategy`, `DueDateStrategyFactory` và `DueDateCalculator`:
 
-- `shortLoanStrategy` (3 ngày): áp dụng cho nhóm `imaging` và `audio`.
-- `standardLoanStrategy` (7 ngày): áp dụng cho nhóm `accessories` và `storage`.
+- `ShortLoanStrategy` (3 ngày): áp dụng cho nhóm `imaging` và `audio`.
+- `StandardLoanStrategy` (7 ngày): áp dụng cho nhóm `accessories` và `storage`.
 
-Khi phiếu gồm nhiều nhóm thiết bị, `resolveLoanDueDateStrategy(categories)` chọn chiến lược có số ngày nhỏ nhất. Quy tắc này áp dụng tại hai thời điểm:
+Khi phiếu gồm nhiều nhóm thiết bị, `DueDateCalculator.resolveStrategy(categories)` chọn chiến lược có số ngày nhỏ nhất. Quy tắc này áp dụng tại hai thời điểm:
 
 1. Xác nhận bàn giao (`handoverLoan`): `dueAt` tính từ thời điểm bàn giao cộng số ngày ngắn nhất của các thiết bị trên phiếu.
 2. Gửi yêu cầu gia hạn (`requestExtension`): `extraDays` lấy cùng mức ngắn nhất của phiếu và `proposedDueAt = dueAt + extraDays`.
@@ -164,11 +166,12 @@ Chạy bộ kiểm thử tự động (không cần cài gói npm):
 npm.cmd test
 ```
 
-Bộ kiểm thử trong `test/bao-workflows.test.js` xác minh 11 kịch bản gồm:
+Bộ kiểm thử trong `test/bao-workflows.test.js` xác minh 15 kịch bản gồm:
 
 1. Strategy hạn trả 3 ngày / 7 ngày, chọn hạn ngắn nhất cho phiếu đa nhóm và từ chối nhóm không hợp lệ.
-2. Nâng cấp cơ sở dữ liệu từ lược đồ `main` cũ mà không mất phiếu hoặc thông báo.
-3. Bàn giao phiếu đa nhóm kèm kiểm tra phụ kiện/tình trạng và tranh chấp duyệt chiếc cuối cùng (`409`).
-4. Quy trình gia hạn: chặn khi quá hạn, chặn trùng yêu cầu chờ duyệt, từ chối cho phép gửi lại trước hạn, duyệt cộng ngày theo Strategy và chặn duyệt lần thứ hai.
-5. Tiêu chí nghiệm thu trả từng chiếc: trả 1 chiếc tốt làm tồn khả dụng tăng 1; trả chiếc còn lại hỏng làm phiếu chuyển `returned` và đưa vào `maintenance_records`; trả thiếu phụ kiện chuyển `maintenance` và tự đóng yêu cầu gia hạn đang chờ.
-6. Phiếu trả một phần quá hạn vẫn kích hoạt cảnh báo quá hạn idempotent và luồng HTTP API đầu cuối kèm phân quyền `403`.
+2. Unit test trực tiếp các lớp OOP cho Factory Method, State, Strategy, Adapter và Observer.
+3. Nâng cấp cơ sở dữ liệu từ lược đồ `main` cũ mà không mất phiếu hoặc thông báo.
+4. Bàn giao phiếu đa nhóm kèm kiểm tra phụ kiện/tình trạng và tranh chấp duyệt chiếc cuối cùng (`409`).
+5. Quy trình gia hạn: chặn khi quá hạn, chặn trùng yêu cầu chờ duyệt, từ chối cho phép gửi lại trước hạn, duyệt cộng ngày theo Strategy và chặn duyệt lần thứ hai.
+6. Tiêu chí nghiệm thu trả từng chiếc: trả 1 chiếc tốt làm tồn khả dụng tăng 1; trả chiếc còn lại hỏng làm phiếu chuyển `returned` và đưa vào `maintenance_records`; trả thiếu phụ kiện chuyển `maintenance` và tự đóng yêu cầu gia hạn đang chờ.
+7. Phiếu trả một phần quá hạn vẫn kích hoạt cảnh báo quá hạn idempotent và luồng HTTP API đầu cuối kèm phân quyền `403`.

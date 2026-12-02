@@ -1,34 +1,56 @@
 import {
+  DueDateCalculator,
+  DueDateStrategy,
+  DueDateStrategyFactory,
+  ShortLoanStrategy,
+  StandardLoanStrategy,
   calculateDueDate,
   calculateLoanDurationDays,
   loanCategories,
   resolveLoanDueDateStrategy,
 } from './due-date-strategy.js';
 import { AppError } from './errors.js';
+import {
+  HandoverPayloadAdapter,
+  LoanRequestAdapter,
+  ReturnPayloadAdapter,
+} from './loan-request-adapter.js';
+import {
+  ApprovedState,
+  BorrowedState,
+  CancelledState,
+  LoanState,
+  LoanStateFactory,
+  PendingState,
+  RejectedState,
+  ReturnedState,
+  createLoanState,
+  transitionLoanState,
+} from './loan-state.js';
 
 export {
   AppError,
+  ApprovedState,
+  BorrowedState,
+  CancelledState,
+  DueDateCalculator,
+  DueDateStrategy,
+  DueDateStrategyFactory,
+  HandoverPayloadAdapter,
+  LoanRequestAdapter,
+  LoanState,
+  LoanStateFactory,
+  PendingState,
+  RejectedState,
+  ReturnPayloadAdapter,
+  ReturnedState,
+  ShortLoanStrategy,
+  StandardLoanStrategy,
   calculateDueDate,
   calculateLoanDurationDays,
+  createLoanState,
   loanCategories,
   resolveLoanDueDateStrategy,
-};
-
-const states = {
-  pending: { approve: 'approved', reject: 'rejected', cancel: 'cancelled' },
-  approved: { handover: 'borrowed' },
-  borrowed: { return: 'returned' },
-  returned: {},
-  rejected: {},
-  cancelled: {},
-};
-
-const actionRoles = {
-  approve: 'staff',
-  reject: 'staff',
-  handover: 'staff',
-  return: 'staff',
-  cancel: 'student',
 };
 
 const HANDOVER_CONDITIONS = new Set(['good', 'minor_wear']);
@@ -36,58 +58,11 @@ const RETURN_ACCESSORIES = new Set(['complete', 'missing']);
 const RETURN_CONDITIONS = new Set(['good', 'damaged']);
 
 export function nextLoanStatus(loan, action, user) {
-  if (typeof action !== 'string' || !Object.hasOwn(actionRoles, action)) {
-    throw new AppError(400, 'Thao tác không hợp lệ.');
-  }
-
-  if (actionRoles[action] !== user.role || (user.role === 'student' && loan.borrowerId !== user.id)) {
-    throw new AppError(403, 'Bạn không có quyền thực hiện thao tác này.');
-  }
-
-  const nextStatus = states[loan.status][action];
-  if (!nextStatus) throw new AppError(409, 'Phiếu đã đổi trạng thái hoặc không hỗ trợ thao tác này.');
-  return nextStatus;
+  return transitionLoanState(loan, action, user);
 }
 
 export function normalizeLoanRequestInput(input) {
-  if (!input || typeof input !== 'object') {
-    throw new AppError(400, 'Dữ liệu yêu cầu mượn không hợp lệ.');
-  }
-
-  const { purpose, equipmentId, items } = input;
-  if (typeof purpose !== 'string' || !purpose.trim() || purpose.trim().length > 240) {
-    throw new AppError(400, 'Chọn thiết bị và nhập mục đích mượn từ 1 đến 240 ký tự.');
-  }
-
-  let rawLines;
-  if (items !== undefined) {
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new AppError(400, 'Phiếu mượn cần ít nhất một thiết bị.');
-    }
-    rawLines = items;
-  } else if (typeof equipmentId === 'string' && equipmentId.trim()) {
-    rawLines = [{ equipmentId: equipmentId.trim(), quantity: 1 }];
-  } else {
-    throw new AppError(400, 'Chọn thiết bị và nhập mục đích mượn từ 1 đến 240 ký tự.');
-  }
-
-  const merged = new Map();
-  for (const entry of rawLines) {
-    if (!entry || typeof entry !== 'object' || typeof entry.equipmentId !== 'string' || !entry.equipmentId.trim()) {
-      throw new AppError(400, 'Mã loại thiết bị không hợp lệ.');
-    }
-    const quantity = entry.quantity === undefined ? 1 : Number(entry.quantity);
-    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 50) {
-      throw new AppError(400, 'Số lượng mỗi loại thiết bị phải là số nguyên từ 1 đến 50.');
-    }
-    const id = entry.equipmentId.trim();
-    merged.set(id, (merged.get(id) ?? 0) + quantity);
-  }
-
-  return {
-    purpose: purpose.trim(),
-    lines: Array.from(merged, ([id, quantity]) => ({ equipmentId: id, quantity })),
-  };
+  return LoanRequestAdapter.adapt(input);
 }
 
 function findMatchingLoanItem(loanItems, entry) {
@@ -108,25 +83,15 @@ export function validateHandoverInput(loan, payload = {}) {
     throw new AppError(409, 'Phiếu chưa có mã thiết bị giữ chỗ để bàn giao.');
   }
 
-  if (!payload || payload.items === undefined) {
-    return reservedItems.map((item) => ({
-      loanItemId: item.id,
-      unitId: item.unitId,
-      unitCode: item.unitCode,
-      accessoriesOk: true,
-      condition: 'good',
-      note: '',
-    }));
-  }
-
-  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+  const rawItems = HandoverPayloadAdapter.adapt(reservedItems, payload);
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new AppError(400, 'Vui lòng cung cấp thông tin kiểm tra cho các thiết bị cần bàn giao.');
   }
 
   const seen = new Set();
   const inspections = [];
 
-  for (const entry of payload.items) {
+  for (const entry of rawItems) {
     if (!entry || typeof entry !== 'object') {
       throw new AppError(400, 'Dữ liệu kiểm tra bàn giao không hợp lệ.');
     }
@@ -176,29 +141,15 @@ export function validateReturnInput(loan, payload = {}) {
     throw new AppError(409, 'Tất cả thiết bị trên phiếu đã được nhận trả.');
   }
 
-  if (!payload || payload.items === undefined) {
-    return unreturnedItems.map((item) => ({
-      loanItemId: item.id,
-      unitId: item.unitId,
-      unitCode: item.unitCode,
-      equipmentName: item.equipmentName,
-      accessoriesStatus: 'complete',
-      condition: 'good',
-      note: '',
-      itemNextStatus: 'returned_good',
-      unitNextStatus: 'available',
-      issueType: null,
-    }));
-  }
-
-  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+  const rawItems = ReturnPayloadAdapter.adapt(unreturnedItems, payload);
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new AppError(400, 'Vui lòng chọn ít nhất một thiết bị để nhận trả.');
   }
 
   const seen = new Set();
   const entries = [];
 
-  for (const raw of payload.items) {
+  for (const raw of rawItems) {
     if (!raw || typeof raw !== 'object') {
       throw new AppError(400, 'Dữ liệu nhận trả không hợp lệ.');
     }
@@ -261,12 +212,10 @@ export function validateReturnInput(loan, payload = {}) {
 }
 
 export function validateExtensionRequest(loan, reason, user, now) {
-  if (user.role !== 'student' || loan.borrowerId !== user.id) {
-    throw new AppError(403, 'Chỉ sinh viên mượn phiếu này mới có thể gửi yêu cầu gia hạn.');
-  }
+  LoanStateFactory.create(loan.status).requestExtension(loan, user);
 
   const unreturnedCount = loan.items.filter((item) => item.status === 'borrowed').length;
-  if (loan.status !== 'borrowed' || unreturnedCount === 0 || !loan.dueAt) {
+  if (unreturnedCount === 0 || !loan.dueAt) {
     throw new AppError(409, 'Chỉ có thể xin gia hạn đối với phiếu đang mượn và còn thiết bị chưa trả.');
   }
 
@@ -311,8 +260,10 @@ export function validateExtensionReview(loan, extension, decision, reviewNote, u
     throw new AppError(409, 'Yêu cầu gia hạn này đã được xử lý trước đó.');
   }
 
+  LoanStateFactory.create(loan.status).reviewExtension(loan, user);
+
   const unreturnedCount = loan.items.filter((item) => item.status === 'borrowed').length;
-  if (loan.status !== 'borrowed' || unreturnedCount === 0) {
+  if (unreturnedCount === 0) {
     throw new AppError(409, 'Phiếu không còn ở trạng thái đang mượn để duyệt gia hạn.');
   }
 
@@ -366,7 +317,7 @@ export function summarizeLoan(loan, now) {
     unreturnedUnits,
     damagedUnits,
     policyDays: strategy ? strategy.getDays() : 0,
-    policyLabel: strategy ? strategy.label : '',
+    policyLabel: strategy ? strategy.getLabel() : '',
     isOverdue,
     extensionCountApproved,
     pendingExtension,

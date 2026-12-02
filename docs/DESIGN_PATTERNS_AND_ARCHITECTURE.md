@@ -1,461 +1,376 @@
 # Design patterns và model architecture của phân hệ bàn giao, gia hạn và nhận trả
 
-Tài liệu này phân tích chi tiết kiến trúc phân lớp, mô hình dữ liệu và 7 nhóm design pattern được áp dụng để triển khai phân hệ của Bảo (bàn giao theo mã thiết bị vật lý, tính hạn trả đa nhóm, gia hạn, nhận trả từng chiếc, chuyển bảo trì và theo dõi hạn trả). Tài liệu tập trung vào ba câu hỏi cho từng thiết kế: giải quyết vấn đề gì, hoạt động như thế nào và nằm chính xác ở đoạn mã nào trong repository. Để xem hợp đồng HTTP API và dữ liệu mẫu, xem [BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md](BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md).
+Tài liệu này giải thích ngắn gọn, dễ hiểu các **Model Architecture** và **Design Patterns** được dùng để triển khai phân hệ của Bảo (bàn giao theo mã thiết bị vật lý, tính hạn trả đa nhóm, gia hạn, nhận trả từng chiếc và chuyển bảo trì). Toàn bộ kiến trúc và mẫu thiết kế dưới đây bám sát danh mục ra thi của môn học: **3 Model Architecture** và **7 Design Patterns**, mỗi mục đều chỉ rõ giải quyết vấn đề gì, cách hoạt động và nằm chính xác ở đoạn nào trong mã nguồn.
 
-## 1. Model architecture (kiến trúc tổng thể và mô hình dữ liệu)
+Để xem chi tiết hợp đồng HTTP API và dữ liệu mẫu, xem [BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md](BAO_BAN_GIAO_GIA_HAN_NHAN_TRA.md).
 
-### 1.1. Kiến trúc phân lớp 4 tầng và Composition Root
+## Tổng quan nhanh
 
-#### Giải quyết vấn đề gì
+| Nhóm | Danh sách đã áp dụng trong mã nguồn |
+| --- | --- |
+| **3 Model Architecture** | 1. Monolithic Architecture<br/>2. Layered Architecture (N-Tier)<br/>3. MVC (Model - View - Controller) |
+| **7 Design Patterns** | **Khởi tạo:** Factory Method<br/>**Cấu trúc:** Adapter, Facade<br/>**Hành vi:** Strategy, State, Observer<br/>**Mẫu mở rộng:** Dependency Injection (DI) |
 
-Nếu trộn mã xử lý HTTP, câu lệnh SQL, quy tắc tính hạn trả và gửi thông báo vào cùng một tệp controller, mọi thay đổi nhỏ (chẳng hạn đổi số ngày mượn hoặc thêm quy tắc kiểm tra phụ kiện) đều kéo theo rủi ro làm hỏng truy vấn cơ sở dữ liệu và khiến việc viết unit test không thể chạy độc lập.
+---
 
-#### Sử dụng như thế nào
+## Phần 1: 3 Model Architecture
 
-Hệ thống tổ chức theo kiến trúc phân lớp 4 tầng có chiều phụ thuộc một chiều từ ngoài vào trong, ghép nối tại một điểm duy nhất là **Composition Root** (`src/server.js`):
+### 1.1. Monolithic Architecture (kiến trúc nguyên khối)
+
+- **Ý tưởng ngắn gọn:** Toàn bộ ứng dụng (giao diện web, HTTP API, nghiệp vụ mượn trả và cơ sở dữ liệu SQLite) được đóng gói và chạy trong một tiến trình duy nhất.
+- **Giải quyết vấn đề gì:** Với quy mô kho thiết bị của một khoa, việc tách nhỏ thành nhiều microservice sẽ làm tăng độ phức tạp triển khai, tốn chi phí gọi mạng và khó giữ tính toàn vẹn giao dịch khi vừa cập nhật phiếu mượn vừa cập nhật tồn kho vật lý và ghi nhận bảo trì. Chạy nguyên khối trên 1 server Node.js + 1 tệp `data/equipment.sqlite` cho phép gói toàn bộ thao tác mượn/trả/bảo trì/thông báo trong một giao dịch SQLite duy nhất (`BEGIN IMMEDIATE` -> `COMMIT`).
+- **Sử dụng như thế nào:** Khi chạy `npm.cmd start`, tệp `src/server.js` khởi động một HTTP server duy nhất ở cổng `4173` phục vụ cả tệp tĩnh (`web/`) lẫn các tuyến `/api/*`, thao tác trực tiếp trên tệp SQLite cục bộ.
+- **Nằm ở đâu trong code:**
+  - Điểm khởi động tiến trình duy nhất: `src/server.js:10-32`.
+  - Phục vụ cả API và tệp giao diện trong cùng handler: `src/presentation/http.js:47-118`.
+  - Kết nối SQLite cục bộ và giao dịch đồng bộ: `src/data/sqlite-repository.js:28-50`.
+
+### 1.2. Layered Architecture (N-Tier) (kiến trúc phân lớp 4 tầng)
+
+- **Ý tưởng ngắn gọn:** Chia mã nguồn thành 4 tầng tách biệt theo trách nhiệm; tầng trên chỉ gọi tầng dưới liền kề, tầng lõi nghiệp vụ không phụ thuộc vào giao diện hay SQL.
+- **Giải quyết vấn đề gì:** Nếu trộn code nhận HTTP request, logic tính hạn 3/7 ngày, kiểm tra quyền và câu SQL vào chung một tệp, chỉ cần đổi quy tắc gia hạn hoặc thêm nhóm thiết bị mới là dễ gây lỗi dây chuyền và không thể viết unit test độc lập.
+- **Sử dụng như thế nào:**
+
+```mermaid
+flowchart TB
+    P["Tầng 1: Presentation (web/ và src/presentation/http.js)"] --> A["Tầng 2: Application (src/application/loan-service.js)"]
+    A --> D["Tầng 3: Domain (src/domain/*.js)"]
+    A --> DB["Tầng 4: Data Access (src/data/*.js, schema.sql)"]
+```
+
+- **Trách nhiệm và vị trí của từng tầng trong code:**
+
+| Tầng | Đường dẫn trong mã nguồn | Trách nhiệm cụ thể |
+| --- | --- | --- |
+| Presentation | `web/index.html`, `web/styles.css`, `web/app.js`, `src/presentation/http.js:41-125` | Hiển thị giao diện, đọc HTTP request, chuyển JSON và trả mã lỗi HTTP (`400`, `403`, `404`, `409`). |
+| Application | `src/application/loan-service.js:26-281` | Điều phối từng chức năng (bàn giao, nhận trả, gia hạn, kiểm tra quá hạn), mở giao dịch và gọi tầng Domain + Data. |
+| Domain | `src/domain/loan-state.js:1-186`, `src/domain/due-date-strategy.js:1-114`, `src/domain/loan-request-adapter.js:1-84`, `src/domain/loan-events.js:1-166`, `src/domain/loans.js:1-327` | Chứa toàn bộ luật nghiệp vụ thuần (State, Strategy, Factory Method, Adapter, Observer), không import SQL hay HTTP. |
+| Data Access | `src/data/schema.sql:1-126`, `src/data/migrations.js:1-172`, `src/data/sqlite-repository.js:25-450` | Quản lý lược đồ SQLite, nâng cấp DB cũ và thực thi truy vấn đọc/ghi. |
+
+### 1.3. MVC (Model - View - Controller)
+
+- **Ý tưởng ngắn gọn:** Tách phần tương tác với người dùng thành 3 thành phần: **Model** (dữ liệu và quy tắc nghiệp vụ), **View** (giao diện hiển thị), **Controller** (nhận thao tác/request, gọi Model xử lý và cập nhật lại View).
+- **Giải quyết vấn đề gì:** Giúp tách rạch ròi mã dựng HTML/CSS hiển thị thẻ phiếu và modal khỏi mã định tuyến HTTP và xử lý dữ liệu; khi chỉnh bố cục modal hay bảng chờ bảo trì không cần đụng vào nghiệp vụ phía server.
+- **Sử dụng như thế nào:**
 
 ```mermaid
 flowchart LR
-    WEB["web/ (Client UI)"] --> PRES["src/presentation/http.js (HTTP Controller)"]
-    PRES --> APP["src/application/loan-service.js (Use-Case Orchestrator)"]
-    APP --> DOM["src/domain/* (Pure Business Rules)"]
-    APP --> DATA["src/data/* (SQLite Repository & Migration)"]
-    ROOT["src/server.js (Composition Root)"] -. "khởi tạo & tiêm phụ thuộc" .-> PRES
-    ROOT -. "khởi tạo & tiêm phụ thuộc" .-> APP
-    ROOT -. "khởi tạo & tiêm phụ thuộc" .-> DATA
+    U["Người dùng (Sinh viên / Thủ kho)"] -->|"bấm nút / gửi form"| C["Controller (web/app.js events & src/presentation/http.js)"]
+    C -->|"gọi xử lý & lưu dữ liệu"| M["Model (LoanService, src/domain/*, src/data/*)"]
+    M -->|"trả JSON dữ liệu mới"| C
+    C -->|"yêu cầu vẽ lại"| V["View (web/index.html, web/styles.css, render*)"]
+    V -->|"hiển thị trên trình duyệt"| U
 ```
 
-Nguyên tắc bất biến của kiến trúc:
-- Tầng `src/domain/` hoàn toàn thuần logic nghiệp vụ, không import `node:sqlite`, không import `node:http` và không đọc biến môi trường.
-- Tầng `src/data/` chỉ thực thi SQL và giao dịch, không chứa quy tắc phân quyền hay ném lỗi HTTP `AppError`.
-- Tầng `src/application/` điều phối vòng đời giao dịch (gọi validation ở `domain`, gọi ghi dữ liệu ở `data`, phát sự kiện tới `LoanEvents`).
-- Tầng `src/presentation/` chỉ phân tích HTTP request, đọc vai trò, gọi `LoanService` và ánh xạ kết quả/lỗi sang JSON.
-
-#### Vị trí trong mã nguồn
-
-| Tầng | Tệp và phạm vi dòng | Vai trò cụ thể |
-| --- | --- | --- |
-| Composition Root | `src/server.js:15-19` | Khởi tạo `SqliteRepository`, `LoanEvents`, đăng ký `notificationObserver`, tiêm vào `LoanService` và `createHttpHandler`. |
-| Presentation | `src/presentation/http.js:41-125` | Định tuyến 10 endpoint REST, đọc JSON giới hạn 32 KB và ánh xạ `AppError` tập trung. |
-| Application | `src/application/loan-service.js:20-275` | Điều phối 9 use case (`dashboard`, `listMaintenance`, `requestLoan`, `changeLoan`, `handoverLoan`, `returnLoanItems`, `requestExtension`, `reviewExtension`, `checkOverdue`). |
-| Domain | `src/domain/due-date-strategy.js:1-65`, `src/domain/loans.js:1-376`, `src/domain/loan-events.js:1-138`, `src/domain/errors.js:1-6` | Chứa Strategy, State/validation, Observer và `AppError`. |
-| Data Access | `src/data/sqlite-repository.js:1-450`, `src/data/migrations.js:1-172`, `src/data/schema.sql:1-126` | Thực thi lược đồ `STRICT`, nâng cấp DB cũ và giao dịch `BEGIN IMMEDIATE`. |
-
-### 1.2. Mô hình dữ liệu quan hệ và cụm Aggregate `Loan`
-
-#### Giải quyết vấn đề gì
-
-Bộ khung ban đầu chỉ lưu 1 cột `loans.equipment_id` và tính tồn kho bằng phép trừ `equipment.quantity - COUNT(loans)`. Mô hình này không thể trả lời ba bài toán của Bảo:
-1. Phiếu mượn nhiều chiếc (ví dụ 2 máy ảnh `CAM-001` và `CAM-002`) hoặc kết hợp nhiều nhóm thiết bị (`CAM-003` và `GMB-001`).
-2. Trả trước 1 chiếc tốt làm tồn khả dụng tăng 1, trong khi chiếc còn lại hỏng phải chuyển sang bảo trì mà không làm tăng tồn.
-3. Gắn biên bản kiểm tra phụ kiện và tình trạng riêng cho từng chiếc ở cả hai thời điểm bàn giao và nhận trả.
-
-#### Sử dụng như thế nào
-
-Mô hình dữ liệu được chuẩn hóa thành hai cụm thực thể rõ ranh giới: **Kho thiết bị vật lý** (`equipment` -> `equipment_units`) và **Aggregate `Loan`** (`loans` là gốc, gồm `loan_lines`, `loan_items`, `loan_extensions`), nối sang phân hệ của Nam qua `maintenance_records`:
-
-```mermaid
-erDiagram
-    users ||--o{ loans : "borrows"
-    equipment ||--o{ equipment_units : "owns physical units"
-    equipment ||--o{ loan_lines : "requested in"
-    loans ||--o{ loan_lines : "contains requested lines"
-    loans ||--o{ loan_items : "allocates physical units"
-    equipment_units ||--o{ loan_items : "tracked in"
-    loans ||--o{ loan_extensions : "has extensions"
-    loan_items ||--o| maintenance_records : "reports defect"
-    equipment_units ||--o{ maintenance_records : "enters maintenance"
-    loans ||--o{ notifications : "emits"
-```
-
-Ba quyết định mô hình hóa then chốt:
-1. **Single Source of Truth cho tồn khả dụng (`src/data/sqlite-repository.js:6-13`):** Cột `available` không bao giờ bị tăng/giảm thủ công mà luôn được truy vấn trực tiếp từ `equipment_units WHERE status = 'available'`. Khi một chiếc trả hỏng chuyển sang `maintenance`, tồn khả dụng tự động giữ nguyên; khi Nam đưa chiếc đó về `available`, tồn khả dụng tự động tăng 1.
-2. **Tách `loan_lines` khỏi `loan_items` (`src/data/schema.sql:47-75`):** Ở trạng thái `pending`, phiếu chưa giữ chỗ nên chỉ có `loan_lines` (loại thiết bị và số lượng). Chỉ khi thủ kho `approve`, hệ thống mới gán các `unit_id` cụ thể vào `loan_items`. Cách tách này giữ nguyên quy tắc nghiệp vụ của `SPEC.md` đồng thời hỗ trợ mượn nhiều chiếc.
-3. **Điểm giao tiếp bảo trì bất biến (`src/data/schema.sql:98-113`):** `maintenance_records` có ràng buộc `loan_item_id INTEGER NOT NULL UNIQUE`, bảo đảm một lượt trả thiết bị hỏng chỉ sinh tối đa một bản ghi chờ bảo trì cho Nam.
-
-#### Vị trí trong mã nguồn
-
-- Định nghĩa toàn bộ bảng và ràng buộc `CHECK` / `UNIQUE`: `src/data/schema.sql:16-126`.
-- Truy vấn tồn khả dụng từ `equipment_units`: `src/data/sqlite-repository.js:6-13`.
-
-### 1.3. Read-Model / Derived DTO (`summarizeLoan`)
-
-#### Giải quyết vấn đề gì
-
-Giao diện cần hiển thị nhiều trạng thái suy dẫn trên mỗi phiếu: số chiếc đã trả / chưa trả (`returnedUnits`, `unreturnedUnits`), hạn mượn theo chính sách (`policyDays`), cờ quá hạn chỉ tính khi còn thiết bị chưa trả (`isOverdue`), và cờ cho phép sinh viên bấm nút xin gia hạn (`canRequestExtension`). Nếu viết lại các điều kiện này trong `web/app.js`, quy tắc nghiệp vụ sẽ bị nhân bản giữa frontend và backend.
-
-#### Sử dụng như thế nào
-
-Mọi phương thức trả về phiếu trong `LoanService` đều đi qua `#enrichLoan(loan)` (`src/application/loan-service.js:31-36`), gọi hàm thuần `summarizeLoan(loan, now)` (`src/domain/loans.js:338-376`) để gắn đối tượng `summary` vào DTO JSON trả về client. Nhờ đó frontend chỉ đọc trực tiếp `loan.summary.canRequestExtension` hoặc `loan.summary.isOverdue` để render giao diện.
-
-#### Vị trí trong mã nguồn
-
-- Hàm tính Read-Model: `src/domain/loans.js:338-376`.
-- Điểm gắn DTO trong Application layer: `src/application/loan-service.js:31-36` và `src/application/loan-service.js:46`.
+- **Nằm ở đâu trong code:**
+  - **Model:** Lớp nghiệp vụ và dữ liệu tại `src/domain/*.js`, `src/application/loan-service.js:26-281`, `src/data/sqlite-repository.js:25-450` và biến trạng thái `dashboard` phía client (`web/app.js:90`).
+  - **View:** Cấu trúc giao diện và 5 hộp thoại `<dialog>` tại `web/index.html:41-208`, định dạng tại `web/styles.css`, và các hàm chỉ chuyên vẽ DOM gồm `renderEquipment`, `renderMetrics`, `renderLoans`, `renderMaintenance`, `renderNotifications` (`web/app.js:158-450`).
+  - **Controller:** Phía server là `createHttpHandler` (`src/presentation/http.js:41-125`) nhận request và gọi `LoanService`; phía client là các bộ lắng nghe sự kiện (`web/app.js:853-994`) bắt thao tác bấm nút/submit modal, gọi API rồi gọi `refresh()` để cập nhật View.
 
 ---
 
-## 2. Chi tiết 7 nhóm design patterns đã áp dụng
+## Phần 2: 7 Design Patterns
 
-### 2.1. Strategy pattern (chính sách hạn trả và ngày gia hạn đa nhóm)
+### 2.1. Strategy (nhóm Hành vi)
 
-#### Giải quyết vấn đề gì
-
-Chính sách hạn trả phụ thuộc nhóm thiết bị: nhóm ghi hình (`imaging`) và âm thanh (`audio`) có hạn 3 ngày; nhóm phụ kiện (`accessories`) và lưu trữ (`storage`) có hạn 7 ngày. Khi một phiếu mượn đồng thời nhiều nhóm (ví dụ 1 máy ảnh `imaging` và 1 gimbal `accessories`), hệ thống phải chọn hạn ngắn nhất (3 ngày), và quy tắc này phải áp dụng nhất quán ở cả ba nơi: bàn giao, tính ngày cộng thêm khi gia hạn và hiển thị xem trước chính sách trên UI. Nếu dùng `if/else` rải rác, việc thêm nhóm thiết bị mới hoặc đổi số ngày sẽ dễ gây lệch giữa bàn giao và gia hạn.
-
-#### Sử dụng như thế nào
-
-Mỗi chính sách thời hạn được đóng gói thành một đối tượng `FixedDaysDueDateStrategy` cài đặt hai phương thức thống nhất `getDays()` và `calculate(fromDate)`. Bảng ánh xạ `categoryDueDateStrategies` ghép từng nhóm thiết bị với chiến lược tương ứng, còn bộ chọn `resolveLoanDueDateStrategy(categories)` duyệt qua tất cả nhóm thiết bị có trên phiếu và trả về chiến lược có `getDays()` nhỏ nhất.
+- **Ý tưởng ngắn gọn:** Đóng gói từng công thức tính hạn trả (3 ngày hoặc 7 ngày) thành các lớp riêng cùng một giao diện chung để có thể thay thế hoặc chọn linh hoạt lúc chạy.
+- **Giải quyết vấn đề gì:** Quy tắc mượn quy định nhóm `imaging` và `audio` có hạn 3 ngày, còn `accessories` và `storage` có hạn 7 ngày; đặc biệt phiếu mượn **nhiều nhóm cùng lúc** phải lấy **hạn ngắn nhất** (ví dụ mượn máy ảnh 3 ngày + gimbal 7 ngày thì hạn cả phiếu là 3 ngày). Quy tắc này dùng ở 3 nơi: lúc bàn giao, lúc tính ngày gia hạn và lúc hiển thị xem trước trên giao diện. Nếu viết `if/else` rải rác ở nhiều tệp, khi đổi số ngày hoặc thêm nhóm thiết bị mới rất dễ sửa sót.
+- **Sử dụng như thế nào:**
 
 ```mermaid
 classDiagram
-    class FixedDaysDueDateStrategy {
+    class DueDateStrategy {
         +number days
         +string label
         +getDays() number
+        +getLabel() string
         +calculate(fromDate) Date
     }
-    class DueDateSelector {
-        <<module>>
-        +categoryDueDateStrategies
-        +resolveLoanDueDateStrategy(categories) FixedDaysDueDateStrategy
-        +calculateLoanDurationDays(categories) number
+    class ShortLoanStrategy {
+        +constructor() "3 ngày (imaging, audio)"
+    }
+    class StandardLoanStrategy {
+        +constructor() "7 ngày (accessories, storage)"
+    }
+    class DueDateCalculator {
+        +resolveStrategy(categories) DueDateStrategy
+        +getDurationDays(categories) number
         +calculateDueDate(categories, fromDate) string
     }
-    class LoanService {
-        +handoverLoan(user, id, payload)
-    }
-    class LoanDomain {
-        +validateExtensionRequest(loan, reason, user, now)
-        +summarizeLoan(loan, now)
-    }
-    DueDateSelector --> FixedDaysDueDateStrategy : "selects shortest"
-    LoanService --> DueDateSelector : "computes dueAt at handover"
-    LoanDomain --> DueDateSelector : "computes extraDays & policyDays"
+    DueDateStrategy <|-- ShortLoanStrategy
+    DueDateStrategy <|-- StandardLoanStrategy
+    DueDateCalculator --> DueDateStrategy : "chọn chiến lược ngắn nhất"
 ```
 
-#### Vị trí trong mã nguồn
-
-- Định nghĩa Strategy và bộ chọn hạn ngắn nhất: `src/domain/due-date-strategy.js:5-65`.
-- Gọi khi bàn giao: `src/application/loan-service.js:149`.
-- Gọi khi tính số ngày gia hạn đề xuất: `src/domain/loans.js:289-291`.
-- Gọi khi tính `policyDays` cho Read-Model: `src/domain/loans.js:339-340`.
+- **Nằm ở đâu trong code:**
+  - Lớp cơ sở `DueDateStrategy`, 2 Concrete Strategy `ShortLoanStrategy` (3 ngày) và `StandardLoanStrategy` (7 ngày): `src/domain/due-date-strategy.js:8-43`.
+  - Context `DueDateCalculator` chọn chiến lược ngắn nhất cho phiếu đa nhóm: `src/domain/due-date-strategy.js:70-94`.
+  - Nơi sử dụng khi bàn giao: `src/application/loan-service.js:155`.
+  - Nơi sử dụng khi tính ngày cộng thêm cho gia hạn: `src/domain/loans.js:238-240`.
 
 ```js
-// src/domain/due-date-strategy.js:5-28, 40-57
-export class FixedDaysDueDateStrategy {
-  constructor(days, label) {
-    this.days = days;
-    this.label = label;
-  }
-
-  getDays() {
-    return this.days;
-  }
-
-  calculate(fromDate) {
-    return new Date(fromDate.getTime() + this.days * MS_PER_DAY);
-  }
+// src/domain/due-date-strategy.js:30-43, 70-85
+export class ShortLoanStrategy extends DueDateStrategy {
+  constructor() { super(3, 'Ghi hình / Âm thanh (3 ngày)'); }
 }
 
-export const shortLoanStrategy = new FixedDaysDueDateStrategy(3, 'Ghi hình / Âm thanh (3 ngày)');
-export const standardLoanStrategy = new FixedDaysDueDateStrategy(7, 'Phụ kiện / Lưu trữ (7 ngày)');
+export class StandardLoanStrategy extends DueDateStrategy {
+  constructor() { super(7, 'Phụ kiện / Lưu trữ (7 ngày)'); }
+}
 
-export function resolveLoanDueDateStrategy(categoriesOrCategory) {
-  const categories = Array.isArray(categoriesOrCategory) ? categoriesOrCategory : [categoriesOrCategory];
-  let shortest = null;
-  for (const category of categories) {
-    const strategy = categoryDueDateStrategies[category];
-    if (!strategy) throw new AppError(400, `Nhóm thiết bị không hợp lệ: ${category}`);
-    if (!shortest || strategy.getDays() < shortest.getDays()) shortest = strategy;
+export class DueDateCalculator {
+  resolveStrategy(categoriesOrCategory) {
+    const categories = Array.isArray(categoriesOrCategory) ? categoriesOrCategory : [categoriesOrCategory];
+    let shortest = null;
+    for (const category of categories) {
+      const strategy = DueDateStrategyFactory.create(category);
+      if (!shortest || strategy.getDays() < shortest.getDays()) shortest = strategy;
+    }
+    return shortest;
   }
-  return shortest;
 }
 ```
 
 ---
 
-### 2.2. State pattern / Finite State Machine đa tầng
+### 2.2. State (nhóm Hành vi)
 
-#### Giải quyết vấn đề gì
-
-Vòng đời mượn trả có nhiều lớp trạng thái đan xen: trạng thái của cả phiếu (`loans.status`), trạng thái của từng chiếc trên phiếu (`loan_items.status`), trạng thái trong kho (`equipment_units.status`) và trạng thái yêu cầu gia hạn (`loan_extensions.status`). Nếu thiếu máy trạng thái chặt chẽ, hệ thống dễ gặp các lỗi nghiêm trọng: bàn giao phiếu chưa duyệt, trả trùng 1 chiếc 2 lần làm tồn khả dụng tăng sai, duyệt gia hạn cho phiếu đã quá hạn hoặc sinh viên tự gọi thao tác của thủ kho.
-
-#### Sử dụng như thế nào
-
-Hệ thống triển khai máy trạng thái ở hai lớp phòng thủ đồng bộ (Defense in Depth):
-
-1. **Máy trạng thái cấp phiếu (`src/domain/loans.js:17-50`):** Bảng chuyển `states` định nghĩa các thao tác hợp lệ tại mỗi trạng thái, kết hợp bảng `actionRoles` kiểm tra vai trò và quyền sở hữu trước khi cho phép chuyển trạng thái.
-2. **Máy trạng thái cấp từng chiếc và trả từng phần (`src/domain/loans.js:105-261` và `src/data/sqlite-repository.js:256-344`):**
-   - Bàn giao chỉ chấp nhận các `loan_items` đang `reserved` và chuyển toàn bộ sang `borrowed`.
-   - Nhận trả chỉ chấp nhận các `loan_items` đang `borrowed` (nếu chiếc đã trả trước đó, `validateReturnInput` chặn ngay với `409 Conflict`).
-   - Dựa trên tổ hợp `(condition, accessoriesStatus)`, domain quyết định đích chuyển là `(returned_good, available)` hoặc `(returned_maintenance, maintenance)`.
-   - Chỉ khi `remaining === 0` (`src/data/sqlite-repository.js:318-329`), phiếu mới tự chuyển từ `borrowed` sang `returned`, đồng thời tự đóng các yêu cầu gia hạn còn `pending` (`src/data/sqlite-repository.js:331-338`).
-3. **Bảo vệ ở tầng SQL (`src/data/schema.sql:20-21, 62-63` và `src/data/sqlite-repository.js:192, 220, 265, 378`):** Mọi câu lệnh `UPDATE` đều đính kèm điều kiện trạng thái nguồn (`WHERE ... AND status = 'reserved'` hoặc `status = 'borrowed'`) và kiểm tra `changes === 1` để bảo đảm tính idempotent.
+- **Ý tưởng ngắn gọn:** Mỗi trạng thái của phiếu mượn (`pending`, `approved`, `borrowed`, `returned`, `rejected`, `cancelled`) là một lớp riêng tự quyết định hành động nào được phép thực hiện và hành động nào bị từ chối.
+- **Giải quyết vấn đề gì:** Một phiếu mượn chỉ được bàn giao khi đang `approved`, chỉ được nhận trả hoặc gia hạn khi đang `borrowed`, và khi đã `returned`/`rejected`/`cancelled` thì không được thao tác nữa. Nếu kiểm tra bằng chuỗi `if (loan.status === 'pending' && action === ...)` dài dòng trong `LoanService`, mã rất rối và dễ bỏ sót trường hợp chuyển trạng thái trái phép (gây bàn giao nhầm hoặc trả lặp làm sai tồn kho).
+- **Sử dụng như thế nào:** Lớp cơ sở `LoanState` mặc định từ chối mọi hành động bằng lỗi `409 Conflict` (sau khi kiểm tra đúng vai trò `403`). Mỗi lớp con chỉ ghi đè đúng các hành động hợp lệ ở trạng thái đó:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> available : "Khởi tạo thiết bị vật lý"
-    available --> reserved : "Duyệt phiếu (approve)"
-    reserved --> borrowed : "Xác nhận bàn giao (handover)"
-    borrowed --> available : "Nhận trả tốt + đủ phụ kiện"
-    borrowed --> maintenance : "Nhận trả hỏng hoặc thiếu phụ kiện"
-    maintenance --> available : "Nam hoàn tất bảo trì"
+    [*] --> PendingState : "Tạo phiếu"
+    PendingState --> ApprovedState : "approve()"
+    PendingState --> RejectedState : "reject()"
+    PendingState --> CancelledState : "cancel()"
+    ApprovedState --> BorrowedState : "handover()"
+    BorrowedState --> BorrowedState : "requestExtension() / reviewExtension() / trả một phần"
+    BorrowedState --> ReturnedState : "returnItems() khi hết chiếc chưa trả"
 ```
 
-#### Vị trí trong mã nguồn
-
-- Bảng chuyển trạng thái phiếu và phân quyền: `src/domain/loans.js:17-50`.
-- Kiểm tra chuyển trạng thái bàn giao từng chiếc: `src/domain/loans.js:105-171`.
-- Kiểm tra chuyển trạng thái nhận trả từng chiếc và phân nhánh `available` / `maintenance`: `src/domain/loans.js:173-261`.
-- Máy trạng thái yêu cầu gia hạn (tối đa 1 lần `approved`, cho gửi lại sau `rejected`): `src/domain/loans.js:263-336`.
-- Điều kiện chuyển trạng thái ở tầng SQL và tự động hoàn tất phiếu khi `remaining === 0`: `src/data/sqlite-repository.js:211-344`.
+- **Nằm ở đâu trong code:**
+  - Lớp cơ sở `LoanState`: `src/domain/loan-state.js:23-70`.
+  - 6 lớp Concrete State (`PendingState`, `ApprovedState`, `BorrowedState`, `ReturnedState`, `RejectedState`, `CancelledState`): `src/domain/loan-state.js:72-141`.
+  - Gọi đối tượng State khi bàn giao và nhận trả: `src/application/loan-service.js:150` và `src/application/loan-service.js:173`.
+  - Gọi đối tượng State khi xin và duyệt gia hạn: `src/domain/loans.js:215` và `src/domain/loans.js:263`.
 
 ```js
-// src/domain/loans.js:17-24, 233-257
-const states = {
-  pending: { approve: 'approved', reject: 'rejected', cancel: 'cancelled' },
-  approved: { handover: 'borrowed' },
-  borrowed: { return: 'returned' },
-  returned: {},
-  rejected: {},
-  cancelled: {},
-};
+// src/domain/loan-state.js:93-123
+export class ApprovedState extends LoanState {
+  constructor() { super('approved'); }
 
-const needsMaintenance = condition === 'damaged' || accessoriesStatus === 'missing';
-// ...
-entries.push({
-  // ...
-  itemNextStatus: needsMaintenance ? 'returned_maintenance' : 'returned_good',
-  unitNextStatus: needsMaintenance ? 'maintenance' : 'available',
-  issueType,
-});
-```
-
----
-
-### 2.3. Observer pattern (Transactional Domain Events)
-
-#### Giải quyết vấn đề gì
-
-Mỗi thao tác nghiệp vụ (duyệt, bàn giao, trả một phần, hoàn tất phiếu, gửi gia hạn, duyệt/từ chối gia hạn, quá hạn) đều cần sinh thông báo với nội dung và người nhận khác nhau (sinh viên hoặc thủ kho). Nếu viết trực tiếp lệnh `INSERT INTO notifications` rải khắp `LoanService`, lớp ứng dụng sẽ phình to và phá vỡ nguyên lý trách nhiệm đơn lẻ khi Vũ mở rộng thêm loại thông báo mới hoặc kênh nhắc hạn 24 giờ.
-
-#### Sử dụng như thế nào
-
-`LoanEvents` đóng vai trò **Subject** quản lý danh sách subscriber bằng `Set` (`subscribe`/`publish`). `notificationObserver(repository)` là một **Concrete Observer** được đăng ký tại Composition Root (`src/server.js:16-17`). Khi một nghiệp vụ hoàn tất cập nhật DB trong `LoanService`, dịch vụ chỉ phát sự kiện miền (`this.#events.publish({ type, loan, ... })`) **ngay bên trong cùng giao dịch SQLite**.
-
-Hai điểm thiết kế nổi bật:
-1. **Tính nguyên tử (Transactional consistency):** Vì `publish()` chạy đồng bộ bên trong `repository.transaction(...)`, nếu thao tác nghiệp vụ lỗi và rollback, thông báo cũng tự rollback theo; không bao giờ có thông báo "ma".
-2. **Chống trùng thông báo bằng khóa `event_key` (`src/data/schema.sql:125`, `src/data/sqlite-repository.js:432-437`):** Thay vì ràng buộc cứng `UNIQUE(loan_id, type)` làm mất thông báo khi một phiếu có nhiều lượt trả một phần hoặc nhiều lần từ chối gia hạn, hệ thống dùng `UNIQUE(loan_id, event_key)` kèm `ON CONFLICT DO NOTHING`. Sự kiện `overdue` giữ `event_key = 'overdue'` để chạy lặp idempotent, trong khi `item_returned` dùng `item_returned:<loanItemIds>` và sự kiện gia hạn dùng `<type>:<extensionId>`.
-
-#### Vị trí trong mã nguồn
-
-- Subject `LoanEvents` và Observer `notificationObserver`: `src/domain/loan-events.js:18-138`.
-- Đăng ký Observer tại Composition Root: `src/server.js:16-17`.
-- Các điểm phát sự kiện trong `LoanService`: `src/application/loan-service.js:130` (`approved`/`rejected`), `153` (`borrowed`), `174-179` (`item_returned`/`returned`), `208-213` (`extension_requested`), `251-256` (`extension_approved`/`extension_rejected`), `267` (`overdue`).
-- Lưu thông báo chống trùng `ON CONFLICT (loan_id, event_key) DO NOTHING`: `src/data/sqlite-repository.js:432-437`.
-
-```js
-// src/domain/loan-events.js:111-138
-export class LoanEvents {
-  #observers = new Set();
-
-  subscribe(observer) {
-    this.#observers.add(observer);
-    return () => this.#observers.delete(observer);
-  }
-
-  publish(event) {
-    for (const observer of this.#observers) observer(event);
+  handover(loan, user) {
+    assertActionRole('handover', loan, user);
+    return 'borrowed';
   }
 }
 
-export function notificationObserver(repository) {
-  return (event) => {
-    const notice = buildNotification(event, repository);
-    if (!notice) return false;
-    return repository.addNotification({
-      userId: notice.userId,
-      loanId: event.loan.id,
-      type: event.type,
-      eventKey: notice.eventKey,
-      title: notice.title,
-      message: notice.message,
-      createdAt: event.occurredAt,
-    });
-  };
-}
-```
+export class BorrowedState extends LoanState {
+  constructor() { super('borrowed'); }
 
----
+  returnItems(loan, user) {
+    assertActionRole('return', loan, user);
+    return 'returned';
+  }
 
-### 2.4. Repository, Unit of Work (`BEGIN IMMEDIATE`) và Batch Hydration
+  requestExtension(loan, user) {
+    assertActionRole('requestExtension', loan, user);
+    return 'borrowed';
+  }
 
-#### Giải quyết vấn đề gì
-
-Ba vấn đề thường gặp ở tầng lưu trữ dữ liệu:
-1. **Race condition (tranh chấp tồn kho):** Hai thủ kho cùng duyệt hai phiếu tranh chiếc thiết bị cuối cùng (`GMB-003`) có thể cùng đọc `available = 1` rồi cùng cấp phát cùng một chiếc nếu không khóa giao dịch ghi.
-2. **Lỗi N+1 query:** Khi tải danh sách `N` phiếu trên `/api/dashboard`, nếu mỗi phiếu chạy riêng 3 truy vấn lấy `loan_lines`, `loan_items` và `loan_extensions` sẽ phát sinh `3N + 1` câu SQL.
-3. **Cập nhật nửa chừng (partial write):** Thao tác nhận trả một chiếc hỏng phải cập nhật đồng thời 4 bảng (`loan_items`, `equipment_units`, `maintenance_records`, `loans`/`loan_extensions`). Nếu lỗi ở giữa mà không có transaction, tồn kho sẽ lệch vĩnh viễn.
-
-#### Sử dụng như thế nào
-
-- **Repository (`SqliteRepository`):** Toàn bộ câu lệnh SQL được đóng gói trong `src/data/sqlite-repository.js`; `LoanService` chỉ gọi các phương thức ngữ nghĩa như `reserveLoanUnits`, `recordHandover`, `recordItemReturns`, `reviewExtension`.
-- **Unit of Work (`transaction(work)`):** Dùng `BEGIN IMMEDIATE` (`src/data/sqlite-repository.js:40-50`) kết hợp `PRAGMA journal_mode = WAL` và `PRAGMA busy_timeout = 5000` (`src/data/sqlite-repository.js:30`). `BEGIN IMMEDIATE` lấy khóa ghi ngay đầu giao dịch, buộc giao dịch tranh chấp thứ hai phải chờ giao dịch thứ nhất `COMMIT` rồi mới kiểm tra lại tồn kho khả dụng.
-- **Batch Hydration (`#hydrateLoans`):** Gom tất cả `loanIds` thành một danh sách và chạy đúng 3 truy vấn `WHERE loan_id IN (...)` rồi nhóm bằng `Map` trong bộ nhớ (`src/data/sqlite-repository.js:74-154`), giữ độ phức tạp truy vấn ở mức hằng số O(1) số câu lệnh SQL bất kể số lượng phiếu.
-
-#### Vị trí trong mã nguồn
-
-- Cấu hình PRAGMA và `transaction(work)` (`BEGIN IMMEDIATE`): `src/data/sqlite-repository.js:28-50`.
-- Batch Hydration chống N+1 query: `src/data/sqlite-repository.js:74-154`.
-- Ghi nguyên tử nhiều bảng cho bàn giao, nhận trả + bảo trì và duyệt gia hạn: `src/data/sqlite-repository.js:211-396`.
-
-```js
-// src/data/sqlite-repository.js:40-50
-transaction(work) {
-  this.#database.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    this.#database.exec('COMMIT');
-    return result;
-  } catch (error) {
-    this.#database.exec('ROLLBACK');
-    throw error;
+  reviewExtension(loan, user) {
+    assertActionRole('reviewExtension', loan, user);
+    return 'borrowed';
   }
 }
 ```
 
 ---
 
-### 2.5. Dependency Injection và Composition Root
+### 2.3. Observer (nhóm Hành vi)
 
-#### Giải quyết vấn đề gì
-
-Các quy tắc nghiệp vụ của Bảo phụ thuộc trực tiếp vào thời gian thực: bàn giao cộng đúng 3 hoặc 7 ngày, chỉ cho gia hạn khi `now < dueAt`, và đánh dấu quá hạn khi `now > dueAt`. Nếu `LoanService` tự gọi `new Date()` cứng bên trong hoặc tự khởi tạo `new SqliteRepository(...)`, việc kiểm thử tự động các kịch bản quá hạn và gia hạn sẽ phải chờ thời gian trôi thật hoặc sửa dữ liệu DB thủ công đầy rủi ro.
-
-#### Sử dụng như thế nào
-
-`LoanService` nhận toàn bộ phụ thuộc qua constructor (`repository`, `events`, `clock = () => new Date()`). Ở môi trường chạy thật, `src/server.js:15-19` tiêm `SqliteRepository` thật, `LoanEvents` và mặc định dùng đồng hồ hệ thống. Trong bộ kiểm thử `test/bao-workflows.test.js:17-45`, hàm `createTempContext` tiêm đồng hồ giả (`() => new Date(now)`) kèm hàm `setNow()` để tua thời gian tức thì qua mốc hạn trả mà vẫn giữ kiểm thử chạy trong dưới 1 giây.
-
-#### Vị trí trong mã nguồn
-
-- Constructor DI của `LoanService`: `src/application/loan-service.js:25-29`.
-- Factory tiêm `service` cho HTTP handler: `src/presentation/http.js:41`.
-- Composition Root chạy thực tế: `src/server.js:15-19`.
-- Tiêm đồng hồ giả lập và SQLite tạm trong test: `test/bao-workflows.test.js:17-45` và `test/bao-workflows.test.js:350-366`.
-
-```js
-// src/application/loan-service.js:20-29
-export class LoanService {
-  #repository;
-  #events;
-  #clock;
-
-  constructor(repository, events, clock = () => new Date()) {
-    this.#repository = repository;
-    this.#events = events;
-    this.#clock = clock;
-  }
-}
-```
-
----
-
-### 2.6. Backward-Compatible Facade / Adapter và Idempotent Migration
-
-#### Giải quyết vấn đề gì
-
-Do làm việc song song trên nhánh riêng trước khi ghép mã của các thành viên khác, hai rủi ro lớn khi tích hợp là:
-1. Các kịch bản demo hoặc test cũ gọi `POST /api/loans` với `{ equipmentId, purpose }` hoặc `POST /api/loans/:id/actions` với `{ action: 'handover' }` bị gãy hợp đồng API.
-2. Khởi động mã mới trên tệp `data/equipment.sqlite` đã tạo sẵn từ bộ khung `main` cũ bị lỗi thiếu bảng `equipment_units`, thiếu cột `loans.original_due_at` hoặc lỗi `UNIQUE(loan_id, type)`.
-
-#### Sử dụng như thế nào
-
-- **Facade / Adapter tương thích ngược:**
-  - `LoanService.changeLoan` (`src/application/loan-service.js:90-93`) chuyển tiếp `handover` sang `handoverLoan` và `return` sang `returnLoanItems`.
-  - `normalizeLoanRequestInput` (`src/domain/loans.js:52-91`) chấp nhận cả payload đơn (`equipmentId`) lẫn payload nhiều thiết bị (`items: [{ equipmentId, quantity }]`) và chuẩn hóa về cùng cấu trúc `lines`.
-  - `validateHandoverInput` và `validateReturnInput` (`src/domain/loans.js:111-120, 179-192`) có nhánh fallback khi caller không gửi `payload.items`.
-- **Idempotent Schema Migration (`src/data/migrations.js:164-172`):** Tự kiểm tra siêu dữ liệu cột bằng `PRAGMA table_info(...)`, bổ sung cột thiếu cho `loans`, nâng cấp `notifications` sang `event_key` bảo toàn dữ liệu cũ, tự sinh mã vật lý tương ứng `equipment.quantity` và backfill `loan_lines`/`loan_items`. Gọi lặp nhiều lần trên cùng DB vẫn an toàn tuyệt đối.
-
-#### Vị trí trong mã nguồn
-
-- Facade điều phối trong `LoanService`: `src/application/loan-service.js:90-93`.
-- Adapter chuẩn hóa payload cũ/mới: `src/domain/loans.js:52-91, 111-120, 179-192`.
-- Bộ migration tự động: `src/data/migrations.js:23-172`, gọi tại `src/data/sqlite-repository.js:32`.
-
----
-
-### 2.7. Centralized Domain Error Mapping và mẫu thiết kế phía Client
-
-#### Giải quyết vấn đề gì
-
-- **Ở backend:** Nếu mỗi endpoint HTTP tự bắt lỗi hoặc tầng domain tự ghi `response.writeHead(409)`, mã kiểm tra lỗi sẽ bị phân mảnh và tầng domain mất tính độc lập.
-- **Ở frontend:** Người dùng bấm nhanh 2 lần vào nút **Xác nhận bàn giao** hoặc **Xác nhận nhận trả** có thể gửi 2 request trùng nhau; đồng thời việc gắn từng `addEventListener` cho mỗi nút trong danh sách phiếu tạo rò rỉ hoặc phức tạp mỗi khi `renderLoans()` vẽ lại DOM.
-
-#### Sử dụng như thế nào
-
-- **Centralized Domain Error Mapping:** Lớp `AppError(status, message)` (`src/domain/errors.js:1-6`) mang mã trạng thái ngữ nghĩa (`400`, `403`, `404`, `409`, `413`). Toàn bộ tầng `domain` và `application` chỉ cần `throw new AppError(...)`, và một khối `catch` duy nhất ở `src/presentation/http.js:118-123` chuyển thành phản hồi JSON thống nhất `{ message }`.
-- **Single-Flight Concurrency Lock (`perform` + `syncBusyButtons`):** Mọi thao tác bất đồng bộ trên UI đều đi qua hàm `perform(work, onError)` (`web/app.js:469-481`), khóa cờ `busy = true` và vô hiệu hóa đồng loạt các nút thao tác (`web/app.js:457-467`) cho tới khi request hoàn tất.
-- **Event Delegation:** Thay vì gắn listener lên từng thẻ phiếu, một listener duy nhất trên `#loans-list` (`web/app.js:853-890`) dùng `event.target.closest('[data-open-handover]')`, `[data-open-return]`, `[data-open-extension]`, `[data-open-review]`, `[data-action]` để định tuyến thao tác mở modal hoặc gọi API.
-
-#### Vị trí trong mã nguồn
-
-- `AppError` và bộ bắt lỗi tập trung: `src/domain/errors.js:1-6`, `src/presentation/http.js:118-123`.
-- Single-Flight lock trên UI: `web/app.js:457-481`.
-- Event Delegation cho danh sách phiếu: `web/app.js:853-890`.
-
----
-
-## 3. Truy vết luồng End-to-End qua các tầng kiến trúc
-
-Sơ đồ dưới đây truy vết kịch bản nghiệm thu cốt lõi (**Bàn giao phiếu đa nhóm -> Gia hạn -> Nhận trả 1 chiếc tốt & 1 chiếc hỏng sang bảo trì**) qua toàn bộ 4 tầng và các design pattern đã phân tích:
+- **Ý tưởng ngắn gọn:** Khi phiếu mượn xảy ra một sự kiện (bàn giao, trả một phần, hoàn tất, xin gia hạn, duyệt/từ chối gia hạn, quá hạn), đối tượng phát sự kiện (**Subject**) tự động báo cho các đối tượng lắng nghe (**Observer**) xử lý mà không cần viết cứng logic thông báo vào luồng chính.
+- **Giải quyết vấn đề gì:** Trong hệ thống có tới 9 loại sự kiện cần tạo thông báo cho sinh viên hoặc thủ kho. Nếu viết trực tiếp câu lệnh tạo và lưu thông báo vào từng hàm trong `LoanService`, lớp nghiệp vụ sẽ phình to và khó mở rộng khi Vũ bổ sung tính năng nhắc hạn 24 giờ hoặc các kênh thông báo mới.
+- **Sử dụng như thế nào:** `LoanEvents` là Subject lưu danh sách Observer qua `subscribe()`/`unsubscribe()` và phát sự kiện bằng `publish(event)`. `NotificationObserver` là Concrete Observer cài đặt phương thức `update(event)` để lưu thông báo vào SQLite trong cùng giao dịch. Nhờ ràng buộc `UNIQUE(loan_id, event_key)` (`src/data/schema.sql:125`), sự kiện `overdue` chạy kiểm tra nhiều lần chỉ tạo đúng 1 thông báo.
 
 ```mermaid
 sequenceDiagram
-    actor Staff as "Thủ kho / Sinh viên (web/app.js)"
-    participant HTTP as "Presentation (http.js)"
-    participant SVC as "Application (LoanService)"
-    participant DOM as "Domain (State & Strategy)"
-    participant REPO as "Data (SqliteRepository)"
-    participant OBS as "Observer (LoanEvents)"
+    participant SVC as "LoanService"
+    participant SUB as "LoanEvents (Subject)"
+    participant OBS as "NotificationObserver (Observer)"
+    participant DB as "SQLite (notifications)"
 
-    Note over Staff,OBS: 1. Bàn giao phiếu đa nhóm (CAM-003 imaging + GMB-001 accessories)
-    Staff->>HTTP: "POST /api/loans/3/handover"
-    HTTP->>SVC: "handoverLoan(staff, 3, payload)"
-    SVC->>REPO: "transaction(BEGIN IMMEDIATE)"
-    SVC->>DOM: "nextLoanStatus + validateHandoverInput"
-    SVC->>DOM: "calculateDueDate(['imaging','accessories'], now) -> +3 ngày"
-    SVC->>REPO: "recordHandover(3, inspections, dueAt)"
-    SVC->>OBS: "publish({ type: 'borrowed', loan })"
-    OBS->>REPO: "addNotification(eventKey='borrowed')"
-    REPO-->>SVC: "COMMIT"
-    SVC-->>HTTP: "#enrichLoan(loan) với summary"
-    HTTP-->>Staff: "200 JSON"
-
-    Note over Staff,OBS: 2. Nhận trả chiếc 1 tốt (CAM-001) rồi chiếc 2 hỏng (CAM-002)
-    Staff->>HTTP: "POST /api/loans/1/returns (CAM-001 good)"
-    HTTP->>SVC: "returnLoanItems(staff, 1, payload)"
-    SVC->>DOM: "validateReturnInput -> unitNextStatus='available'"
-    SVC->>REPO: "recordItemReturns -> remaining=1 (phiếu giữ borrowed, tồn +1)"
-    SVC->>OBS: "publish({ type: 'item_returned' })"
-    HTTP-->>Staff: "200 JSON (status='borrowed', unreturnedUnits=1)"
-
-    Staff->>HTTP: "POST /api/loans/1/returns (CAM-002 damaged)"
-    HTTP->>SVC: "returnLoanItems(staff, 1, payload)"
-    SVC->>DOM: "validateReturnInput -> unitNextStatus='maintenance', issueType='damaged'"
-    SVC->>REPO: "recordItemReturns -> insert maintenance_records, remaining=0 -> loan='returned'"
-    SVC->>OBS: "publish({ type: 'returned' })"
-    HTTP-->>Staff: "200 JSON (status='returned', maintenanceQueue +1)"
+    SVC->>SUB: "publish({ type: 'extension_approved', loan, extension })"
+    SUB->>OBS: "update(event)"
+    OBS->>DB: "addNotification(userId, loanId, eventKey, title, message)"
 ```
 
-### Bảng tra cứu nhanh yêu cầu nghiệp vụ -> pattern -> vị trí mã nguồn
+- **Nằm ở đâu trong code:**
+  - Subject `LoanEvents` (`subscribe`, `unsubscribe`, `publish`): `src/domain/loan-events.js:117-135`.
+  - Concrete Observer `NotificationObserver` (`update(event)`): `src/domain/loan-events.js:140-161`.
+  - Đăng ký Observer khi khởi động server: `src/server.js:18-19`.
+  - Các điểm phát sự kiện trong `LoanService`: `src/application/loan-service.js:136, 159, 180-185, 214-219, 257-262, 273`.
 
-| Yêu cầu nghiệp vụ của Bảo | Pattern / kiến trúc giải quyết | Điểm tham chiếu chính |
+```js
+// src/domain/loan-events.js:117-161
+export class LoanEvents {
+  #observers = new Set();
+  subscribe(observer) { this.#observers.add(observer); return () => this.unsubscribe(observer); }
+  unsubscribe(observer) { this.#observers.delete(observer); }
+  publish(event) {
+    for (const observer of this.#observers) {
+      if (typeof observer === 'function') observer(event);
+      else if (observer && typeof observer.update === 'function') observer.update(event);
+    }
+  }
+}
+
+export class NotificationObserver {
+  #repository;
+  constructor(repository) { this.#repository = repository; }
+  update(event) {
+    const staffId = this.#repository.getDemoUser('staff')?.id ?? 'demo-staff';
+    const notice = NotificationFactory.create(event, staffId);
+    if (!notice) return false;
+    return this.#repository.addNotification({
+      userId: notice.userId, loanId: event.loan.id, type: event.type,
+      eventKey: notice.eventKey, title: notice.title, message: notice.message, createdAt: event.occurredAt,
+    });
+  }
+}
+```
+
+---
+
+### 2.4. Factory Method (nhóm Khởi tạo)
+
+- **Ý tưởng ngắn gọn:** Đưa logic khởi tạo đối tượng cụ thể (`new ...`) dựa trên dữ liệu đầu vào vào một lớp nhà máy chuyên biệt, giúp nơi gọi không phải tự viết `switch/case` khởi tạo lặp đi lặp lại.
+- **Giải quyết vấn đề gì:** Trong bài toán của Bảo có 3 chỗ phải tạo đối tượng cụ thể từ chuỗi dữ liệu đọc từ DB hoặc request:
+  1. Từ chuỗi `loan.status` -> tạo đúng lớp `PendingState` / `ApprovedState` / `BorrowedState`...
+  2. Từ chuỗi `category` (`imaging`, `audio`, `accessories`, `storage`) -> tạo đúng lớp `ShortLoanStrategy` hoặc `StandardLoanStrategy`.
+  3. Từ loại sự kiện `event.type` -> tạo đúng đối tượng dữ liệu thông báo (`title`, `message`, `userId`, `eventKey`).
+- **Sử dụng như thế nào:** Tách riêng 3 lớp Factory với phương thức `static create(...)`. Khi thêm một trạng thái mới, một nhóm thiết bị mới hoặc một loại thông báo mới, chỉ cần bổ sung một nhánh `case` duy nhất trong Factory tương ứng.
+- **Nằm ở đâu trong code:**
+  - `LoanStateFactory.create(status)`: `src/domain/loan-state.js:146-165`.
+  - `DueDateStrategyFactory.create(category)`: `src/domain/due-date-strategy.js:51-64`.
+  - `NotificationFactory.create(event, staffId)`: `src/domain/loan-events.js:21-112`.
+
+```js
+// src/domain/due-date-strategy.js:51-64
+export class DueDateStrategyFactory {
+  static create(category) {
+    switch (category) {
+      case 'imaging':
+      case 'audio':
+        return new ShortLoanStrategy();
+      case 'accessories':
+      case 'storage':
+        return new StandardLoanStrategy();
+      default:
+        throw new AppError(400, `Nhóm thiết bị không hợp lệ: ${category}`);
+    }
+  }
+}
+```
+
+---
+
+### 2.5. Adapter (nhóm Cấu trúc)
+
+- **Ý tưởng ngắn gọn:** Làm "bộ chuyển đổi" đứng trung gian để biến dữ liệu theo giao diện cũ (không tương thích) thành định dạng chuẩn mà hệ thống mới yêu cầu.
+- **Giải quyết vấn đề gì:** Bộ khung ban đầu của nhóm chỉ hỗ trợ gửi yêu cầu mượn 1 thiết bị (`{ equipmentId, purpose }`) và gọi `handover`/`return` không kèm danh sách kiểm tra từng chiếc. Trong khi đó phần việc của Bảo xử lý phiếu **nhiều thiết bị vật lý** và **kiểm tra từng chiếc**. Nếu bỏ hỗ trợ kiểu cũ sẽ làm hỏng bài test/tích hợp của các thành viên khác; nếu trộn mã xử lý kiểu cũ vào giữa hàm nghiệp vụ thì code sẽ rối.
+- **Sử dụng như thế nào:** Tạo 3 lớp Adapter chuyên chuyển đổi dữ liệu đầu vào trước khi đưa vào bước kiểm tra nghiệp vụ:
+  - `LoanRequestAdapter.adapt(input)` đổi `{ equipmentId, purpose }` cũ thành `{ purpose, lines: [{ equipmentId, quantity: 1 }] }`.
+  - `HandoverPayloadAdapter.adapt(reservedItems, payload)` đổi payload bàn giao trống thành danh sách kiểm tra mặc định cho tất cả chiếc đang giữ chỗ.
+  - `ReturnPayloadAdapter.adapt(unreturnedItems, payload)` đổi payload nhận trả trống thành danh sách nhận trả mặc định cho toàn bộ chiếc chưa trả.
+- **Nằm ở đâu trong code:**
+  - Định nghĩa cả 3 lớp Adapter: `src/domain/loan-request-adapter.js:7-84`.
+  - Gọi `LoanRequestAdapter.adapt`: `src/application/loan-service.js:70`.
+  - Gọi `HandoverPayloadAdapter.adapt` và `ReturnPayloadAdapter.adapt`: `src/domain/loans.js:86` và `src/domain/loans.js:144`.
+
+```js
+// src/domain/loan-request-adapter.js:54-66
+export class HandoverPayloadAdapter {
+  static adapt(reservedItems, payload = {}) {
+    if (!payload || payload.items === undefined) {
+      return reservedItems.map((item) => ({
+        loanItemId: item.id,
+        accessoriesOk: true,
+        condition: 'good',
+        note: '',
+      }));
+    }
+    return payload.items;
+  }
+}
+```
+
+---
+
+### 2.6. Facade (nhóm Cấu trúc)
+
+- **Ý tưởng ngắn gọn:** Cung cấp một lớp "mặt tiền" đơn giản để che giấu sự phức tạp của nhiều lớp con bên dưới, giúp bên gọi chỉ cần gọi một phương thức duy nhất cho mỗi nghiệp vụ.
+- **Giải quyết vấn đề gì:** Để hoàn thành một thao tác như `handoverLoan` (bàn giao), hệ thống phải làm tới 7 việc liên tiếp: kiểm tra ID -> mở giao dịch SQLite -> tải phiếu -> kiểm tra quyền & trạng thái qua `LoanStateFactory` -> chuyển đổi và kiểm tra danh sách từng chiếc qua `HandoverPayloadAdapter` + `validateHandoverInput` -> tính hạn trả đa nhóm bằng `DueDateCalculator` -> lưu DB -> phát sự kiện `LoanEvents`. Nếu tầng HTTP (`http.js`) phải tự gọi từng thành phần này thì controller sẽ cực kỳ cồng kềnh và phụ thuộc vào mọi lớp bên trong.
+- **Sử dụng như thế nào:** Lớp `LoanService` đứng ra làm **Facade** duy nhất cho tầng HTTP. Tầng HTTP chỉ cần gọi 1 dòng như `service.handoverLoan(user, id, body)` hoặc `service.returnLoanItems(user, id, body)` mà không cần biết bên trong có State, Strategy, Adapter, Observer hay SQLite.
+
+```mermaid
+flowchart LR
+    HTTP["src/presentation/http.js"] -->|"chỉ gọi 1 lệnh đơn giản"| FAC["LoanService (Facade)"]
+    FAC --> ST["LoanStateFactory (State)"]
+    FAC --> STR["DueDateCalculator (Strategy)"]
+    FAC --> ADP["LoanRequestAdapter (Adapter)"]
+    FAC --> OBS["LoanEvents (Observer)"]
+    FAC --> DB["SqliteRepository (SQLite)"]
+```
+
+- **Nằm ở đâu trong code:**
+  - Lớp Facade `LoanService`: `src/application/loan-service.js:26-281` (tiêu biểu: `handoverLoan` dòng `141-162`, `returnLoanItems` dòng `164-188`, `requestExtension` dòng `190-222`, `reviewExtension` dòng `224-265`).
+  - Tầng HTTP gọi qua Facade: `src/presentation/http.js:52-101`.
+
+---
+
+### 2.7. Dependency Injection (DI) (mẫu mở rộng phổ biến)
+
+- **Ý tưởng ngắn gọn:** Thay vì để một lớp tự tạo các đối tượng phụ thuộc bên trong bằng `new ...`, các phụ thuộc được truyền (tiêm) từ bên ngoài vào qua constructor hoặc tham số hàm.
+- **Giải quyết vấn đề gì:** Các quy tắc của Bảo phụ thuộc trực tiếp vào thời gian thực (bàn giao +3/+7 ngày, chỉ cho gia hạn trước hạn, kiểm tra quá hạn sau hạn) và cơ sở dữ liệu SQLite. Nếu `LoanService` tự gọi `new Date()` cứng hoặc tự mở tệp `data/equipment.sqlite` cố định, việc chạy test tự động sẽ không thể tua nhanh thời gian để kiểm tra kịch bản quá hạn và sẽ làm bẩn dữ liệu thật.
+- **Sử dụng như thế nào:** `LoanService` nhận 3 phụ thuộc qua constructor: `constructor(repository, events, clock = () => new Date())`.
+  - Khi chạy ứng dụng thật (`src/server.js:17-22`), hệ thống tạo `SqliteRepository` thật, `LoanEvents` kèm `NotificationObserver` và tiêm vào `LoanService`, sau đó tiêm `loanService` vào `createHttpHandler(loanService)`.
+  - Khi chạy kiểm thử (`test/bao-workflows.test.js:28-55`), test tạo SQLite tạm trong thư mục `tmpdir()` và tiêm một hàm `clock` giả lập có thể gọi `setNow()` để tua thời gian qua mốc hạn trả ngay lập tức.
+- **Nằm ở đâu trong code:**
+  - Constructor Injection của `LoanService`: `src/application/loan-service.js:31-35`.
+  - Function Injection cho HTTP Controller: `src/presentation/http.js:41`.
+  - Điểm lắp ráp khi chạy thật: `src/server.js:17-22`.
+  - Tiêm phụ thuộc giả lập (`clock` + DB tạm) trong test: `test/bao-workflows.test.js:28-55`.
+
+```js
+// src/application/loan-service.js:31-35
+constructor(repository, events, clock = () => new Date()) {
+  this.#repository = repository;
+  this.#events = events;
+  this.#clock = clock;
+}
+
+// src/server.js:17-22
+const repository = new SqliteRepository(filename);
+const events = new LoanEvents();
+events.subscribe(new NotificationObserver(repository));
+
+const loanService = new LoanService(repository, events);
+const server = createServer(createHttpHandler(loanService));
+```
+
+---
+
+## Phần 3: Bảng tóm tắt tra cứu nhanh khi bảo vệ đồ án
+
+| Câu hỏi thường gặp | Câu trả lời ngắn gọn (theo danh mục ra thi) | Vị trí mở nhanh trong code |
 | --- | --- | --- |
-| Xác nhận bàn giao theo mã thiết bị vật lý & phụ kiện | State validation + Repository atomic update | `src/domain/loans.js:105-171`, `src/data/sqlite-repository.js:211-254` |
-| Tính hạn trả 3/7 ngày, nhiều nhóm lấy hạn ngắn nhất | Strategy pattern (`FixedDaysDueDateStrategy`) | `src/domain/due-date-strategy.js:5-65`, `src/application/loan-service.js:149` |
-| Gia hạn trước hạn, tối đa 1 lần duyệt, test tất định | State guard + Strategy reuse + Dependency Injection (`clock`) | `src/domain/loans.js:263-336`, `src/application/loan-service.js:184-259`, `test/bao-workflows.test.js:17-45` |
-| Nhận trả từng chiếc, không cho trả trùng | Sub-entity FSM + Unit of Work (`BEGIN IMMEDIATE`) | `src/domain/loans.js:173-261`, `src/data/sqlite-repository.js:256-344` |
-| Chuyển chiếc hỏng / thiếu phụ kiện sang bảo trì cho Nam | Single Source of Truth (`equipment_units`) + bảng chuyển giao `maintenance_records` | `src/data/schema.sql:16-24, 98-113`, `src/data/sqlite-repository.js:6-13, 305-315` |
-| Thông báo sự kiện gia hạn, trả từng phần, quá hạn không trùng | Transactional Observer + `UNIQUE(loan_id, event_key)` | `src/domain/loan-events.js:18-138`, `src/data/sqlite-repository.js:432-437` |
-| Theo dõi hạn trả, chống bấm đúp, tương thích kho cũ | Derived Read-Model (`summarizeLoan`) + Single-Flight `perform()` + Idempotent Migration | `src/domain/loans.js:338-376`, `web/app.js:457-481`, `src/data/migrations.js:164-172` |
+| Hệ thống dùng kiến trúc gì? | **Monolithic Architecture** (1 server Node.js + 1 DB SQLite), tổ chức theo **Layered Architecture (N-Tier)** 4 tầng, kết hợp **MVC** ở tầng web/HTTP. | `src/server.js:10-25`, `src/presentation/http.js:41-125`, `web/app.js` |
+| Tính hạn trả 3/7 ngày cho phiếu nhiều nhóm dùng mẫu gì? | **Strategy** (`DueDateStrategy`, `ShortLoanStrategy`, `StandardLoanStrategy`, `DueDateCalculator`) + **Factory Method** (`DueDateStrategyFactory`). | `src/domain/due-date-strategy.js:8-94` |
+| Kiểm soát chuyển trạng thái bàn giao, gia hạn, trả từng chiếc dùng mẫu gì? | **State** (`LoanState` + 6 lớp `PendingState`, `ApprovedState`, `BorrowedState`, `ReturnedState`, `RejectedState`, `CancelledState`) + **Factory Method** (`LoanStateFactory`). | `src/domain/loan-state.js:23-165` |
+| Sinh thông báo khi bàn giao, gia hạn, trả một phần, quá hạn dùng mẫu gì? | **Observer** (`LoanEvents` là Subject, `NotificationObserver.update()` là Concrete Observer) + **Factory Method** (`NotificationFactory`). | `src/domain/loan-events.js:21-161` |
+| Làm sao vừa hỗ trợ phiếu nhiều chiếc mới vừa giữ tương thích API cũ? | **Adapter** (`LoanRequestAdapter`, `HandoverPayloadAdapter`, `ReturnPayloadAdapter`). | `src/domain/loan-request-adapter.js:7-84` |
+| Lớp `LoanService` đóng vai trò gì trong kiến trúc? | **Facade** che giấu sự phối hợp giữa State, Strategy, Adapter, Observer và SQLite cho tầng HTTP; nhận phụ thuộc qua **Dependency Injection**. | `src/application/loan-service.js:26-281` |
+| Làm sao viết test tự động kiểm tra quá hạn và gia hạn mà không phải chờ thời gian thật? | Dùng **Dependency Injection** tiêm hàm `clock` giả lập và SQLite tạm vào `LoanService`. | `src/application/loan-service.js:31-35`, `test/bao-workflows.test.js:28-55` |

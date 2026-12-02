@@ -9,11 +9,27 @@ import { describe, it } from 'node:test';
 import { LoanService } from '../src/application/loan-service.js';
 import { SqliteRepository } from '../src/data/sqlite-repository.js';
 import {
+  DueDateCalculator,
+  DueDateStrategyFactory,
+  ShortLoanStrategy,
+  StandardLoanStrategy,
   calculateDueDate,
   calculateLoanDurationDays,
   resolveLoanDueDateStrategy,
 } from '../src/domain/due-date-strategy.js';
-import { LoanEvents, notificationObserver } from '../src/domain/loan-events.js';
+import { LoanEvents, NotificationFactory, NotificationObserver } from '../src/domain/loan-events.js';
+import {
+  HandoverPayloadAdapter,
+  LoanRequestAdapter,
+  ReturnPayloadAdapter,
+} from '../src/domain/loan-request-adapter.js';
+import {
+  ApprovedState,
+  BorrowedState,
+  LoanStateFactory,
+  PendingState,
+  ReturnedState,
+} from '../src/domain/loan-state.js';
 import { createHttpHandler } from '../src/presentation/http.js';
 
 function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
@@ -23,7 +39,7 @@ function createTempContext(initialNow = new Date('2026-12-02T09:00:00.000Z')) {
 
   const repository = new SqliteRepository(dbPath);
   const events = new LoanEvents();
-  events.subscribe(notificationObserver(repository));
+  events.subscribe(new NotificationObserver(repository));
   const service = new LoanService(repository, events, () => new Date(now));
 
   return {
@@ -70,6 +86,87 @@ describe('Strategy tính hạn trả đa nhóm thiết bị', () => {
   it('từ chối nhóm thiết bị không hợp lệ', () => {
     assert.throws(() => resolveLoanDueDateStrategy(['unknown']), { status: 400 });
     assert.throws(() => resolveLoanDueDateStrategy([]), { status: 400 });
+  });
+});
+
+describe('Kiểm thử trực tiếp các lớp Design Patterns chuẩn OOP (Factory Method, State, Strategy, Adapter, Observer)', () => {
+  it('DueDateStrategyFactory và DueDateCalculator tạo đúng lớp Concrete Strategy', () => {
+    assert.ok(DueDateStrategyFactory.create('imaging') instanceof ShortLoanStrategy);
+    assert.ok(DueDateStrategyFactory.create('storage') instanceof StandardLoanStrategy);
+
+    const calculator = new DueDateCalculator();
+    const strategy = calculator.resolveStrategy(['accessories', 'audio']);
+    assert.ok(strategy instanceof ShortLoanStrategy);
+    assert.equal(strategy.getDays(), 3);
+  });
+
+  it('LoanStateFactory trả về đúng lớp Concrete State và kiểm soát chuyển trạng thái', () => {
+    const staff = { id: 'demo-staff', role: 'staff' };
+    const student = { id: 'demo-student', role: 'student' };
+    const sampleLoan = { id: 1, borrowerId: 'demo-student', status: 'pending' };
+
+    const pending = LoanStateFactory.create('pending');
+    assert.ok(pending instanceof PendingState);
+    assert.equal(pending.approve(sampleLoan, staff), 'approved');
+    assert.equal(pending.cancel(sampleLoan, student), 'cancelled');
+    assert.throws(() => pending.handover(sampleLoan, staff), { status: 409 });
+
+    const approved = LoanStateFactory.create('approved');
+    assert.ok(approved instanceof ApprovedState);
+    assert.equal(approved.handover(sampleLoan, staff), 'borrowed');
+    assert.throws(() => approved.returnItems(sampleLoan, staff), { status: 409 });
+
+    const borrowed = LoanStateFactory.create('borrowed');
+    assert.ok(borrowed instanceof BorrowedState);
+    assert.equal(borrowed.returnItems(sampleLoan, staff), 'returned');
+    assert.equal(borrowed.requestExtension(sampleLoan, student), 'borrowed');
+
+    const returned = LoanStateFactory.create('returned');
+    assert.ok(returned instanceof ReturnedState);
+    assert.throws(() => returned.returnItems(sampleLoan, staff), { status: 409 });
+  });
+
+  it('Adapter chuyển đổi payload kiểu cũ sang định dạng nhiều thiết bị và kiểm tra từng chiếc', () => {
+    const adaptedRequest = LoanRequestAdapter.adapt({ equipmentId: 'TB-001', purpose: 'Quay bài tập' });
+    assert.deepEqual(adaptedRequest, {
+      purpose: 'Quay bài tập',
+      lines: [{ equipmentId: 'TB-001', quantity: 1 }],
+    });
+
+    const reserved = [{ id: 10 }, { id: 11 }];
+    const adaptedHandover = HandoverPayloadAdapter.adapt(reserved, {});
+    assert.equal(adaptedHandover.length, 2);
+    assert.equal(adaptedHandover[0].accessoriesOk, true);
+    assert.equal(adaptedHandover[0].condition, 'good');
+
+    const adaptedReturn = ReturnPayloadAdapter.adapt(reserved, {});
+    assert.equal(adaptedReturn.length, 2);
+    assert.equal(adaptedReturn[1].accessoriesStatus, 'complete');
+    assert.equal(adaptedReturn[1].condition, 'good');
+  });
+
+  it('LoanEvents hỗ trợ Observer object có phương thức update() và unsubscribe()', () => {
+    const subject = new LoanEvents();
+    const received = [];
+    const customObserver = {
+      update(event) {
+        received.push(event.type);
+      },
+    };
+
+    subject.subscribe(customObserver);
+    subject.publish({ type: 'borrowed' });
+    subject.unsubscribe(customObserver);
+    subject.publish({ type: 'returned' });
+
+    assert.deepEqual(received, ['borrowed']);
+
+    const notice = NotificationFactory.create({
+      type: 'overdue',
+      loan: { id: 9, borrowerId: 'demo-student', equipmentName: 'Zoom H5', dueAt: '2026-12-01T08:00:00.000Z' },
+    });
+    assert.equal(notice.eventKey, 'overdue');
+    assert.equal(notice.userId, 'demo-student');
   });
 });
 
